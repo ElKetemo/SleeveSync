@@ -4,7 +4,7 @@ import time
 
 import numpy as np
 
-import efectos
+import effects as efectos
 
 PAUSE_MODES = ("apagar", "calido", "aurora")
 

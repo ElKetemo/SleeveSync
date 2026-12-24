@@ -1,8 +1,8 @@
-**English** | [Español](README.es.md)
+**English** | [Español](docs/README.es.md)
 
 # SleeveSync: Automatic Light Show
 
-![SleeveSync](SleeveSync-social.png)
+![SleeveSync](docs/SleeveSync-social.png)
 
 Music-reactive WLED and OpenRGB lighting, colored by your album art.
 
@@ -50,11 +50,11 @@ The current song and its cover are detected through Windows, so you don't need t
 Requires Python 3.10 or later.
 
     pip install -r requirements.txt
-    python interfaz.pyw
+    python src/app.pyw
 
 The code includes Linux and macOS paths, but they are untested. macOS needs a virtual audio device such as BlackHole.
 
-To build the `.exe` and the installer on Windows, install [Inno Setup 6](https://jrsoftware.org/isdl.php) and run `compilar.bat`.
+To build the `.exe` and the installer on Windows, install [Inno Setup 6](https://jrsoftware.org/isdl.php) and run `packaging\build.bat`.
 
 ## Warning
 

@@ -7,9 +7,9 @@ usa, de forma opcional, para saber qué canción suena y tomar los colores de
 su portada.
 
 Ejemplos:
-  python luces.py --demo --preview                  # probar sin nada conectado
-  python luces.py --wled 192.168.1.50 --leds 60     # sin Spotify
-  python luces.py --wled 192.168.1.50 --leds 60 --spotify-id TU_CLIENT_ID
+  python engine.py --demo --preview                  # probar sin nada conectado
+  python engine.py --wled 192.168.1.50 --leds 60     # sin Spotify
+  python engine.py --wled 192.168.1.50 --leds 60 --spotify-id TU_CLIENT_ID
 """
 import argparse
 import base64
@@ -80,13 +80,13 @@ if __name__ == "__main__" and sys.argv[1:] == ["--listar"]:
 
 import numpy as np
 
-import ambiente
-import efectos
-import medios
-import salida_openrgb
-from medios import norm
-from transicion import Transition
-from efectos import (COLOR_VARIANTS, Director, genre_category,
+import ambient as ambiente
+import effects as efectos
+import media_info as medios
+import openrgb_output as salida_openrgb
+from media_info import norm
+from transition import Transition
+from effects import (COLOR_VARIANTS, Director, genre_category,
                      palette_from_cover, palette_variant, parse_segments)
 
 RATE = 44100
@@ -1561,7 +1561,7 @@ def run(cfg, on_frame, stop, should_emit=None):
 
 
 def serve_gui(args):
-    """Modo usado por interfaz.pyw: un cuadro JSON por línea en stdout."""
+    """Modo usado por app.pyw: un cuadro JSON por línea en stdout."""
     faulthandler.enable()
     out, sys.stdout = sys.stdout, sys.stderr    # los mensajes van al registro
     stop = threading.Event()

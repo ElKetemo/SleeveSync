@@ -1,8 +1,8 @@
 """Exportar e importar perfiles, favoritos y configuración de luces."""
 import json
 
-import ambiente
-import efectos
+import ambient as ambiente
+import effects as efectos
 
 APP = "luces-wled"
 

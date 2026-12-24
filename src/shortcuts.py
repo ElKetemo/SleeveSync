@@ -3,7 +3,7 @@ import os
 import subprocess
 import sys
 
-import rutas
+import paths as rutas
 
 FOLDER = rutas.CARPETA
 NAME = "SleeveSync"
@@ -57,7 +57,7 @@ def launch():
     """(programa, argumentos) para abrir la ventana en Windows."""
     if rutas.EMPAQUETADO:
         return sys.executable, ""
-    return windows_python(), '"' + os.path.join(FOLDER, "interfaz.pyw") + '"'
+    return windows_python(), '"' + os.path.join(FOLDER, "app.pyw") + '"'
 
 
 def powershell(code, **variables):
@@ -92,7 +92,7 @@ REGISTER = (
 
 def set_autostart(on):
     """Abrir (o no) el programa al iniciar sesión."""
-    script = os.path.join(FOLDER, "interfaz.pyw")
+    script = os.path.join(FOLDER, "app.pyw")
     if sys.platform == "win32":
         if on:
             program, args = launch()
@@ -121,7 +121,7 @@ def set_autostart(on):
 
 def create():
     """Crea el acceso directo y devuelve su ruta."""
-    script = os.path.join(FOLDER, "interfaz.pyw")
+    script = os.path.join(FOLDER, "app.pyw")
     if sys.platform == "win32":
         icon = os.path.join(rutas.DATOS, "luces.ico")
         save_ico(icon)

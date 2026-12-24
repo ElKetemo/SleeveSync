@@ -1,4 +1,4 @@
-[English](README.md) | **Español**
+[English](../README.md) | **Español**
 
 # SleeveSync: Automatic Light Show
 
@@ -50,11 +50,11 @@ La canción y su portada se detectan desde Windows, así que no es necesario. Us
 Requiere Python 3.10 o superior.
 
     pip install -r requirements.txt
-    python interfaz.pyw
+    python src/app.pyw
 
 El código contempla Linux y macOS, pero no están probados. macOS necesita un dispositivo de audio virtual como BlackHole.
 
-Para generar el `.exe` y el instalador en Windows, instalá [Inno Setup 6](https://jrsoftware.org/isdl.php) y ejecutá `compilar.bat`.
+Para generar el `.exe` y el instalador en Windows, instalá [Inno Setup 6](https://jrsoftware.org/isdl.php) y ejecutá `packaging\build.bat`.
 
 ## Aviso
 
@@ -62,4 +62,4 @@ Algunos efectos tienen destellos rápidos (grupo *Destellos*, excluido de la sel
 
 ## Licencia
 
-[GPL-3.0](LICENSE)
+[GPL-3.0](../LICENSE)

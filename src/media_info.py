@@ -11,8 +11,8 @@ import threading
 import time
 import unicodedata
 
-import controles
-from efectos import palette_from_cover
+import media_controls as controles
+from effects import palette_from_cover
 
 PLAYING = 4                 # estado "reproduciendo" de Windows
 SPOTIFY_WAIT = 4.0          # si Spotify no contesta, usar lo de Windows

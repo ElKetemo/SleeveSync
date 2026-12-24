@@ -71,6 +71,14 @@ STRINGS = {
         # Pestañas
         "tab_lights": "Luces",
         "tab_groups": "Grupos",
+        'info_version': 'Versión {version}',
+        'info_about': 'Luces WLED y OpenRGB que reaccionan a la música, con los colores de la portada.',
+        'info_author': 'Autor: ElKetemo',
+        'info_license': 'Licencia: GPL-3.0',
+        'info_update': 'Para actualizar, descarga el instalador más reciente y ejecútalo. Tus ajustes se conservan.',
+        'info_releases': 'Buscar actualizaciones',
+        'info_github': 'Ver el proyecto en GitHub',
+        'info_issues': 'Informar un problema',
         "tab_favorites": "Favoritos",
         "tab_devices": "Dispositivos",
         "tab_settings": "Ajustes",
@@ -86,7 +94,7 @@ STRINGS = {
         "canvas_led_unit": "{n} LEDs",
         "canvas_off": "apagado",
         "canvas_mirror_banner": "Sincronizado con el controlador WLED principal ({count} LEDs). Cambie a «Segmentos propios» en Dispositivos para personalizar este dispositivo.",
-        "divide_into": "Dividir en",
+        "divide_into": "Dividir en…",
         "btn_by_bands": "Por frecuencias",
         "seg_frame_title": "Segmento seleccionado",
         "seg_name": "Nombre",
@@ -468,6 +476,14 @@ STRINGS = {
         # Tabs
         "tab_lights": "Lights",
         "tab_groups": "Groups",
+        'info_version': 'Version {version}',
+        'info_about': 'Music-reactive WLED and OpenRGB lighting, colored by your album art.',
+        'info_author': 'Author: ElKetemo',
+        'info_license': 'License: GPL-3.0',
+        'info_update': 'To update, download the latest installer and run it. Your settings are kept.',
+        'info_releases': 'Check for updates',
+        'info_github': 'View project on GitHub',
+        'info_issues': 'Report a problem',
         "tab_favorites": "Favorites",
         "tab_devices": "Devices",
         "tab_settings": "Settings",
@@ -483,7 +499,7 @@ STRINGS = {
         "canvas_led_unit": "{n} LEDs",
         "canvas_off": "off",
         "canvas_mirror_banner": "Synced with the primary WLED controller ({count} LEDs). Switch to 'Custom segments' in Devices to customize this device.",
-        "divide_into": "Split into",
+        "divide_into": "Split into…",
         "btn_by_bands": "By frequency",
         "seg_frame_title": "Selected segment",
         "seg_name": "Name",
@@ -814,7 +830,7 @@ def t(lang, key, **kwargs):
 
 
 def translate_backend_status(lang, raw):
-    """Traduce estados cortos emitidos por luces.py / salida_openrgb.py."""
+    """Traduce estados cortos emitidos por engine.py / openrgb_output.py."""
     if not raw:
         return ""
     mapping = {

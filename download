@@ -1,9 +1,0 @@
-__pycache__/
-.venv/
-build/
-dist/
-salida/
-error.log
-luces.ico
-luces.png
-*.antes-de-importar

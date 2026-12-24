@@ -1,4 +1,4 @@
-"""Interfaz gráfica para luces.py (WLED y OpenRGB sincronizados con audio)."""
+"""Interfaz gráfica para engine.py (WLED y OpenRGB sincronizados con audio)."""
 import base64
 import copy
 import faulthandler
@@ -14,10 +14,12 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 import traceback
 from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 
-import rutas
+import names as nombres
+import paths as rutas
 
 # Con pythonw no hay consola: evitamos errores al imprimir
 for _name in ("stdout", "stderr"):
@@ -69,17 +71,17 @@ def report(*exc):
 
 
 try:
-    import acceso_directo
-    import ambiente
-    import atajos
-    import ayuda
-    import controles
-    import efectos
-    import idiomas
-    import luces
-    import respaldo
-    import salida_openrgb
-    import tarjeta
+    import shortcuts as acceso_directo
+    import ambient as ambiente
+    import hotkeys as atajos
+    import help_texts as ayuda
+    import media_controls as controles
+    import effects as efectos
+    import i18n as idiomas
+    import engine as luces
+    import backup as respaldo
+    import openrgb_output as salida_openrgb
+    import song_header as tarjeta
 except Exception:
     tk.Tk().withdraw()
     report(*sys.exc_info())
@@ -512,6 +514,8 @@ class App:
 
         self.groups = self.restore_groups(saved)
         self.group = tk.StringVar(value=next(iter(self.groups), ""))
+        self.group_label = tk.StringVar()
+        self.info_window = None
         self.new_name = tk.StringVar()
         self.effect_vars = {e: tk.BooleanVar(value=False)
                             for e in sorted(efectos.EFFECTS)}
@@ -597,8 +601,8 @@ class App:
         if value == "auto":
             return self.tr("status_auto_label")
         if value.startswith("group:"):
-            return self.tr("status_group_prefix") + value[6:]
-        return value
+            return self.tr("status_group_prefix") + self.group_text(value[6:])
+        return nombres.effect(self.lang, value)
 
     def effect_value(self, label):
         auto_lbl = self.tr("status_auto_label")
@@ -606,11 +610,20 @@ class App:
         if label == auto_lbl:
             return "auto"
         if label.startswith(grp_pref):
-            return "group:" + label[len(grp_pref):]
-        return label
+            return "group:" + nombres.group_key(
+                self.lang, label[len(grp_pref):], self.groups)
+        return nombres.effect_key(self.lang, label)
+
+    def group_text(self, key):
+        return nombres.group(self.lang, key, self.groups)
+
+    def effect_names(self):
+        """Efectos ordenados por el nombre que se muestra."""
+        return sorted(efectos.EFFECTS,
+                      key=lambda e: nombres.effect(self.lang, e).lower())
 
     def pause_options(self):
-        return [*ambiente.PAUSE_MODES, *sorted(efectos.EFFECTS)]
+        return [*ambiente.PAUSE_MODES, *self.effect_names()]
 
     def pause_label(self, key):
         if key in ambiente.PAUSE_MODES:
@@ -647,7 +660,7 @@ class App:
     def set_taskbar_icon(self):
         try:
             import ctypes
-            import icono_windows
+            import windows_icon as icono_windows
             icon = os.path.join(rutas.DATOS, "luces.ico")
             acceso_directo.save_ico(icon)
             self.root.iconbitmap(default=icon)
@@ -968,6 +981,12 @@ class App:
         self.notebook.add(devices_tab, text=self.tr("tab_devices"))
         self.notebook.add(settings_tab, text=self.tr("tab_settings"))
 
+        # Info: a la derecha del todo, separado de las pestañas
+        info = ttk.Button(main, text="ⓘ Info", command=self.show_info,
+                          style="Info.TButton")
+        info.place(in_=self.notebook, relx=1.0, y=0, anchor="ne")
+        info.lift()
+
         self.lights_scroll, lights_inner = ayuda.scrollable(lights_tab)
         self.build_lights(lights_inner)
         self.build_groups(groups)
@@ -1146,6 +1165,16 @@ class App:
                   style="Muted.TLabel").grid(row=1, column=0, sticky="w",
                                              pady=(0, 2))
 
+        # División rápida: lista desplegable arriba a la derecha
+        self.split_options = {str(c): c for c in (1, 2, 3, 4, 6)}
+        self.split_options[self.tr("btn_by_bands")] = 0
+        self.split_var = tk.StringVar(value=self.tr("divide_into"))
+        split_combo = ttk.Combobox(
+            lights, textvariable=self.split_var, width=16, state="readonly",
+            values=list(self.split_options))
+        split_combo.grid(row=1, column=0, sticky="e", pady=(0, 3))
+        split_combo.bind("<<ComboboxSelected>>", self.choose_split)
+
         # Canvas con vista en vivo + regla de LEDs + bloques de segmentos
         self.canvas = tk.Canvas(lights, width=self.canvas_w, height=136,
                                 highlightthickness=0)
@@ -1161,18 +1190,6 @@ class App:
                                          wraplength=self.canvas_w,
                                          text=self.tr("canvas_hint"))
         self.canvas_hint_lbl.grid(row=3, column=0, sticky="ew", pady=(1, 4))
-
-        # División rápida
-        quick = ttk.Frame(lights)
-        quick.grid(row=4, column=0, sticky="w")
-        ttk.Label(quick, text=self.tr("divide_into")).pack(side="left",
-                                                           padx=(0, 6))
-        for count in (1, 2, 3, 4, 6):
-            ttk.Button(quick, text=str(count), width=3,
-                       command=lambda c=count: self.divide(c)).pack(
-                           side="left", padx=2)
-        ttk.Button(quick, text=self.tr("btn_by_bands"),
-                   command=self.by_sound).pack(side="left", padx=(8, 0))
 
         # Editor del segmento seleccionado (con Nombre editable!)
         box = ttk.LabelFrame(lights, text=self.tr("seg_frame_title"),
@@ -1311,11 +1328,12 @@ class App:
         top.grid(row=0, column=0, sticky="ew")
         ttk.Label(top, text=self.tr("group_label")).pack(side="left")
         self.group_combo = ttk.Combobox(
-            top, textvariable=self.group, width=18, state="readonly",
-            values=list(self.groups))
+            top, textvariable=self.group_label, width=18, state="readonly",
+            values=[self.group_text(g) for g in self.groups])
+        self.group_label.set(self.group_text(self.group.get()))
         self.group_combo.pack(side="left", padx=8)
         self.group_combo.bind("<<ComboboxSelected>>",
-                              lambda _: self.show_group())
+                              self.choose_group)
         ttk.Button(top, text=self.tr("group_rename"),
                    command=self.rename_group).pack(side="left", padx=(0, 4))
         ttk.Button(top, text=self.tr("group_delete"),
@@ -1329,8 +1347,14 @@ class App:
                  ("group_genres_title", self.genre_vars)], 1):
             box = ttk.LabelFrame(tab, text=self.tr(key), padding=8)
             box.grid(row=row, column=0, sticky="ew", pady=(10, 0))
-            for i, (name, var) in enumerate(variables.items()):
-                ttk.Checkbutton(box, text=name, variable=var,
+            translate = (nombres.effect if variables is self.effect_vars
+                         else nombres.genre)
+            items = sorted(variables.items(),
+                           key=lambda i: translate(self.lang, i[0]).lower()
+                           ) if translate is nombres.effect else variables.items()
+            for i, (name, var) in enumerate(items):
+                ttk.Checkbutton(box, text=translate(self.lang, name),
+                                variable=var,
                                 command=self.edit_group).grid(
                     row=i // 6, column=i % 6, sticky="w", padx=4, pady=1)
 
@@ -1359,7 +1383,9 @@ class App:
                                     self.show_favorite_effect)
         ttk.Label(row, text=self.tr("fav_effect")).pack(side="left")
         combo = ttk.Combobox(row, textvariable=self.fav_effect, width=18,
-                             state="readonly", values=sorted(efectos.EFFECTS))
+                             state="readonly",
+                             values=[self.effect_label(e)
+                                     for e in self.effect_names()])
         combo.pack(side="left", padx=6)
         combo.bind("<<ComboboxSelected>>", self.edit_favorite)
         ttk.Button(row, text=self.tr("fav_delete"),
@@ -2090,6 +2116,7 @@ class App:
                         foreground=c["fg"])
         style.map("Treeview", background=[("selected", c["accent"])],
                   foreground=[("selected", "#ffffff")])
+        style.configure("Info.TButton", padding=(10, 2))
         style.configure("TNotebook.Tab", background=c["empty"], padding=(16, 5))
         style.map("TNotebook.Tab", background=[("selected", c["bg"])])
         style.configure("TScale", background=c["accent"])
@@ -2161,6 +2188,34 @@ class App:
                 handle, 20, ctypes.byref(value), ctypes.sizeof(value))
         except (OSError, AttributeError):
             pass
+
+    # ---------------------------------------------------------- información
+    def show_info(self):
+        if self.info_window and self.info_window.winfo_exists():
+            self.info_window.lift()
+            return
+        win = self.info_window = tk.Toplevel(self.root)
+        win.title("Info")
+        win.configure(background=THEMES[self.theme]["bg"])
+        win.resizable(False, False)
+        win.transient(self.root)
+        frame = ttk.Frame(win, padding=18)
+        frame.pack()
+        ttk.Label(frame, text="SleeveSync",
+                  font=("Segoe UI", 16, "bold")).pack(anchor="w")
+        for text in (self.tr("info_version", version=rutas.VERSION),
+                     self.tr("info_about"),
+                     self.tr("info_author"),
+                     self.tr("info_license"),
+                     self.tr("info_update")):
+            ttk.Label(frame, text=text, wraplength=340,
+                      justify="left").pack(anchor="w", pady=(6, 0))
+        for key, path in (("info_releases", "/releases/latest"),
+                          ("info_github", ""),
+                          ("info_issues", "/issues")):
+            ttk.Button(frame, text=self.tr(key),
+                       command=lambda p=path: webbrowser.open(rutas.REPO + p)
+                       ).pack(fill="x", pady=(8, 0))
 
     # ---------------------------------------------------------- gestión WLED
     def open_wled_settings(self):
@@ -2703,8 +2758,7 @@ class App:
             daemon=True).start()
 
     def install(self):
-        requirements = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "requirements.txt")
+        requirements = os.path.join(rutas.RAIZ, "requirements.txt")
         self.install_button.config(state="disabled")
         self.notify(self.tr("status_installing"))
 
@@ -3125,11 +3179,16 @@ class App:
 
     def effect_choices(self):
         return [self.tr("status_auto_label"),
-                *(self.tr("status_group_prefix") + name
-                  for name in self.groups),
-                *sorted(efectos.EFFECTS)]
+                *(self.effect_label(f"group:{name}") for name in self.groups),
+                *(self.effect_label(e) for e in self.effect_names())]
+
+    def choose_group(self, _=None):
+        self.group.set(nombres.group_key(
+            self.lang, self.group_label.get(), self.groups))
+        self.show_group()
 
     def show_group(self):
+        self.group_label.set(self.group_text(self.group.get()))
         group = self.groups.get(self.group.get(),
                                 {"effects": [], "genres": []})
         for name, var in self.effect_vars.items():
@@ -3187,7 +3246,8 @@ class App:
         name = self.group.get()
         if name not in self.groups or not messagebox.askyesno(
                 self.tr("group_delete"),
-                self.tr("group_confirm_delete", name=name)):
+                self.tr("group_confirm_delete",
+                        name=self.group_text(name))):
             return
         del self.groups[name]
         all_segs = [
@@ -3203,7 +3263,9 @@ class App:
         self.changed()
 
     def groups_changed(self):
-        self.group_combo.config(values=list(self.groups))
+        self.group_combo.config(
+            values=[self.group_text(g) for g in self.groups])
+        self.group_label.set(self.group_text(self.group.get()))
         self.effect_combo.config(values=self.effect_choices())
         self.save()
         self.send("groups " + json.dumps(self.groups))
@@ -3460,7 +3522,8 @@ class App:
         for key, fav in sorted(self.favorites.items(),
                                key=lambda item: item[1]["title"].lower()):
             self.tree.insert("", "end", iid=key, values=(
-                fav["title"], ", ".join(fav["effects"])))
+                fav["title"], ", ".join(
+                    nombres.effect(self.lang, e) for e in fav["effects"])))
         if select in self.favorites:
             self.tree.selection_set(select)
             self.tree.see(select)
@@ -3500,13 +3563,14 @@ class App:
             index = self._fav_seg_index()
             effs = self.favorites[key]["effects"]
             if index < len(effs):
-                self.fav_effect.set(effs[index])
+                self.fav_effect.set(self.effect_label(effs[index]))
 
     def edit_favorite(self, _=None):
         key = self.selected_favorite()
         if key:
             index = self._fav_seg_index()
-            self.favorites[key]["effects"][index] = self.fav_effect.get()
+            self.favorites[key]["effects"][index] = self.effect_value(
+                self.fav_effect.get())
             self.favorites_changed(key)
 
     def add_favorite(self):
@@ -3859,6 +3923,15 @@ class App:
         self.segments, self.selected = new, 0
         self.changed()
 
+    def choose_split(self, event):
+        count = self.split_options[self.split_var.get()]
+        self.split_var.set(self.tr("divide_into"))
+        event.widget.selection_clear()
+        if count:
+            self.divide(count)
+        else:
+            self.by_sound()
+
     def divide(self, count):
         self.replace_segments(split_even(self.n, count))
 
@@ -3896,10 +3969,12 @@ class App:
         if not enabled:
             effect = self.tr("canvas_off")
         elif i < len(self.effects):
-            effect = self.effects[i]
+            effect = nombres.effect(self.lang, self.effects[i])
+        elif s["effect"].startswith("group:"):
+            effect = self.group_text(s["effect"][6:])
         else:
             effect = ("auto" if s["effect"] == "auto"
-                      else s["effect"].removeprefix("group:"))
+                      else nombres.effect(self.lang, s["effect"]))
         custom = (s.get("name") or "").strip()
         title_line = f"{custom} {arrow}" if custom else f"{i + 1} {arrow}"
         src_short = self.source_label(s["source"]).split()[0]
