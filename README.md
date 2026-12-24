@@ -56,6 +56,18 @@ The code includes Linux and macOS paths, but they are untested. macOS needs a vi
 
 To build the `.exe` and the installer on Windows, install [Inno Setup 6](https://jrsoftware.org/isdl.php) and run `packaging\build.bat`.
 
+## Resource Usage
+
+The following table shows expected resource utilization while the application runs in the background with effects enabled and active reactivity.
+
+**Test hardware:** AMD Ryzen 5 5500
+
+| Process | CPU | Memory (RAM) | GPU | Network | Disk |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `SleeveSync.exe` | 0,1% | 71,3 MB | 0% | 0 Mbps | 0 MB/s |
+| `engine.exe` | 0,6% | 44,3 MB | 0% | 0,2 Mbps | 0 MB/s |
+| **Approximate total** | **0,7%** | **115,6 MB** | **0%** | **0,2 Mbps** | **0 MB/s** |
+
 ## Warning
 
 Some effects flash rapidly (the *Flashes* group, excluded from automatic selection). Use them with care around people who are sensitive to flashing lights.
