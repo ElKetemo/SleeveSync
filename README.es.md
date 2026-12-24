@@ -2,6 +2,8 @@
 
 # SleeveSync: Automatic Light Show
 
+![SleeveSync](SleeveSync-social.png)
+
 Luces WLED y OpenRGB que reaccionan a la música, con los colores de la portada.
 
 SleeveSync escucha lo que suena en tu computadora, toma los colores de la portada de la canción y arma el show de luces por vos.
