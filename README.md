@@ -2,6 +2,8 @@
 
 # SleeveSync: Automatic Light Show
 
+![SleeveSync](SleeveSync-social.png)
+
 Music-reactive WLED and OpenRGB lighting, colored by your album art.
 
 SleeveSync listens to what your computer is playing, takes the colors from the song's cover and builds the light show for you.
