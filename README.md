@@ -1,2 +1,63 @@
-# SleeveSync
-Music-reactive WLED and OpenRGB lighting, colored by your album art
+**English** | [Español](README.es.md)
+
+# SleeveSync: Automatic Light Show
+
+Music-reactive WLED and OpenRGB lighting, colored by your album art.
+
+SleeveSync listens to what your computer is playing, takes the colors from the song's cover and builds the light show for you.
+
+## Features
+
+- Effects that react to the beat in real time
+- Colors taken from the album art
+- Several WLED controllers at once, with a segment editor
+- OpenRGB support for PC components and peripherals
+- Profiles, effect groups and per-song favorites
+- English and Spanish interface
+
+## Download
+
+1. Download `SleeveSync-Setup.exe` from [Releases](https://github.com/ElKetemo/SleeveSync/releases).
+2. Run it. If Windows shows "Windows protected your PC", click **More info → Run anyway** (the installer is not signed).
+
+You don't need Python.
+
+## What you need
+
+- Windows
+- A [WLED](https://install.wled.me) controller on your network, and/or [OpenRGB](https://openrgb.org)
+
+### WLED
+
+In *Config → LED Preferences* set your LED count and current limit. In *Config → Sync Interfaces* keep **Receive UDP realtime** enabled. Then add the controller's IP address in SleeveSync.
+
+### OpenRGB
+
+Start the **SDK Server** in OpenRGB, then enable OpenRGB in SleeveSync.
+
+## Spotify (optional)
+
+The current song and its cover are detected through Windows, so you don't need this. Use it if that doesn't work for you, or if you prefer Spotify's colors and genre. It requires Spotify Premium.
+
+1. Create an app at the [Spotify developer dashboard](https://developer.spotify.com/dashboard).
+2. Add `http://127.0.0.1:8888/callback` as a Redirect URI and enable **Web API**.
+3. Paste your **Client ID** into SleeveSync's settings.
+
+## Running from source
+
+Requires Python 3.10 or later.
+
+    pip install -r requirements.txt
+    python interfaz.pyw
+
+The code includes Linux and macOS paths, but they are untested. macOS needs a virtual audio device such as BlackHole.
+
+To build the `.exe` and the installer on Windows, install [Inno Setup 6](https://jrsoftware.org/isdl.php) and run `compilar.bat`.
+
+## Warning
+
+Some effects flash rapidly (the *Flashes* group, excluded from automatic selection). Use them with care around people who are sensitive to flashing lights.
+
+## License
+
+[GPL-3.0](LICENSE)
