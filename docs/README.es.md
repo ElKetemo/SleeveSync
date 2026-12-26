@@ -21,6 +21,8 @@ SleeveSync escucha lo que suena en tu computadora, toma los colores de la portad
 - Soporte opcional de la API de Spotify
 - Interfaz en inglés y español (se cambia en *Ajustes*)
 
+![How SleeveSync works](SleeveSync-demo.gif)
+
 ## Descarga
 
 1. Descargá `SleeveSync-Setup.exe` desde [Releases](https://github.com/ElKetemo/SleeveSync/releases).
