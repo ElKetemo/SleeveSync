@@ -2,7 +2,7 @@
 
 # SleeveSync: Automatic Light Show
 
-![SleeveSync](SleeveSync-social.png)
+![SleeveSync](SleeveSync-full.gif)
 
 Luces WLED y OpenRGB que reaccionan a la música, con los colores de la portada.
 

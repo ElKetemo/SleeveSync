@@ -2,7 +2,7 @@
 
 # SleeveSync: Automatic Light Show
 
-![SleeveSync](docs/SleeveSync-social.png)
+![SleeveSync](docs/SleeveSync-full.gif)
 
 Music-reactive WLED and OpenRGB lighting, colored by your album art.
 
