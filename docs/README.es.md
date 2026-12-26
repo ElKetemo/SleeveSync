@@ -56,6 +56,18 @@ El código contempla Linux y macOS, pero no están probados. macOS necesita un d
 
 Para generar el `.exe` y el instalador en Windows, instalá [Inno Setup 6](https://jrsoftware.org/isdl.php) y ejecutá `packaging\build.bat`.
 
+## Consumo de recursos
+
+A continuación se muestra el uso de recursos esperado con el programa ejecutándose en segundo plano, los efectos habilitados y la respuesta reactiva activa.
+
+**Hardware de referencia:** AMD Ryzen 5 5500
+
+| Proceso | CPU | Memoria (RAM) | GPU | Red | Disco |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `SleeveSync.exe` | 0,1% | 71,3 MB | 0% | 0 Mbps | 0 MB/s |
+| `engine.exe` | 0,6% | 44,3 MB | 0% | 0,2 Mbps | 0 MB/s |
+| **Total aproximado** | **0,7%** | **115,6 MB** | **0%** | **0,2 Mbps** | **0 MB/s** |
+
 ## Aviso
 
 Algunos efectos tienen destellos rápidos (grupo *Destellos*, excluido de la selección automática). Usalos con cuidado si hay personas sensibles a las luces intermitentes.
