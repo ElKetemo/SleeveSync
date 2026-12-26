@@ -79,3 +79,7 @@ Some effects flash rapidly (the *Flashes* group, excluded from automatic selecti
 ## License
 
 [GPL-3.0](LICENSE)
+
+## Disclaimer
+
+SleeveSync is an independent project. It is not affiliated with, endorsed by or sponsored by WLED, OpenRGB or Spotify. All names and trademarks belong to their respective owners.
