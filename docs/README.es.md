@@ -21,6 +21,7 @@ SleeveSync escucha lo que suena en tu computadora, toma los colores de la portad
 - Soporte opcional de la API de Spotify
 - Interfaz en inglés y español (se cambia en *Ajustes*)
 
+## Cómo funciona
 ![How SleeveSync works](SleeveSync-demo.gif)
 
 ## Descarga
