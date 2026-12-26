@@ -9,6 +9,8 @@ import unicodedata
 
 import numpy as np
 
+import variations
+
 FPS = 44100 / 1024
 SPEED = 1.0             # velocidad de los efectos (la cambia el deslizador)
 
@@ -93,15 +95,19 @@ def palette_variant(palette, key, index):
 # ---------------------------------------------------------------- Géneros
 # El orden importa: "latin urban" es urbano, "latin pop" es latino
 GENRES = [
-    ("urbano", ["urban", "reggaeton", "hip-hop", "hip hop", "rap", "trap",
-                "dembow", "drill"]),
+    ("metal", ["metal"]),
+    ("reggaeton", ["reggaeton", "dembow", "perreo"]),
+    ("urbano", ["urban", "hip-hop", "hip hop", "rap", "trap", "drill"]),
     ("electronica", ["electro", "dance", "house", "techno", "edm", "trance",
                      "dubstep", "drum and bass"]),
-    ("latino", ["latin", "cumbia", "salsa", "bachata", "tropical", "cuarteto",
+    ("cumbia", ["cumbia", "cuarteto"]),
+    ("latino", ["latin", "salsa", "bachata", "tropical",
                 "merengue", "regional", "tango", "folklor"]),
-    ("rock", ["rock", "metal", "punk", "grunge", "alternative", "indie"]),
+    ("rock", ["rock", "punk", "grunge", "alternative", "indie"]),
     ("soul", ["r&b", "soul", "funk", "reggae", "disco"]),
-    ("suave", ["classical", "jazz", "blues", "ambient", "new age", "lo-fi",
+    ("jazz", ["jazz", "blues", "swing"]),
+    ("clasica", ["classical", "opera", "orchestra"]),
+    ("suave", ["ambient", "new age", "lo-fi",
                "soundtrack", "singer", "acoustic", "instrumental"]),
     ("pop", ["pop"]),
 ]
@@ -136,6 +142,22 @@ GENRE_POOLS = {
         "confeti", "caleidoscopio", "rebote", "serpiente", "mosaico",
         "degradado", "barrido", "carrera"],
 }
+GENRE_POOLS.update({
+    "metal": ["fuego", "volcan", "martillo", "picos", "explosion", "meteoros",
+              "turbina", "choque", "vumetro", "chispas", "zigzag"],
+    "reggaeton": ["golpe", "latido", "pulso", "bloques", "relleno", "sectores",
+                  "vumetro_centro", "diana", "rebote", "alternado", "choque"],
+    "cumbia": ["ping_pong", "carrera", "serpiente", "confeti", "mosaico",
+               "arcoiris", "barrido", "rebote", "caleidoscopio", "latido"],
+    "jazz": ["ondas", "marea", "nebulosa", "atardecer", "luciernagas",
+             "helice", "orbitas", "degradado", "rio", "cometas"],
+    "clasica": ["aurora", "respiracion", "estrellas", "atardecer", "marea",
+                "nebulosa", "degradado", "velas", "ambiente"],
+})
+# si ningún grupo tiene marcado el género nuevo, vale el que lo incluía antes
+PARENT_GENRE = {"metal": "rock", "reggaeton": "urbano", "cumbia": "latino",
+                "jazz": "suave", "clasica": "suave"}
+custom_pools = {}       # {género: efectos elegidos por el usuario}
 # ---------------------------------------------------------------- Grupos
 NO_GENRE = "sin género"
 GENRE_KEYS = [name for name, _ in GENRES] + [NO_GENRE]
@@ -187,6 +209,8 @@ def default_groups():
 
 def genre_category(name):
     text = unicodedata.normalize("NFKD", name or "").lower()
+    # sin tildes: "Reggaetón" no debe leerse como "reggae"
+    text = "".join(c for c in text if not unicodedata.combining(c))
     for category, words in GENRES:
         if any(w in text for w in words):
             return category
@@ -893,6 +917,9 @@ class Director:
         self.effects, self.auto, self.order = [], [], []
         self.section = 0
         self.favorite = None
+        # mezcla, número de variación y colores especiales
+        self.variation = (0.0, 0, None)
+        self.var_count, self.var_segments = 0, []
         self.set_segments(segments)
         self.new_song("inicio")
 
@@ -900,6 +927,11 @@ class Director:
         """Se puede llamar mientras corre (edición en vivo)."""
         self.segments = segments
         self.shows = [Show(len(idx)) for idx, _, _ in segments]
+        self.var_count, self.var_segments = 0, []
+        self.overlays = [variations.Overlay() for _ in segments]
+        self.var_shows = {}     # {segmento: (activación, efecto superpuesto)}
+        for i, overlay in enumerate(self.overlays):
+            overlay.new_song(self.key)
         if self.order:
             self.apply()
 
@@ -914,10 +946,15 @@ class Director:
     def mapped(self):
         """Efectos de los grupos marcados para el género actual."""
         genre = self.genre or NO_GENRE
-        found = [e for name, group in self.groups.items()
-                 if genre in group.get("genres", [])
-                 for e in self.group_effects(name)]
-        return list(dict.fromkeys(found))
+        if genre in custom_pools:       # lo elegido a mano manda
+            return list(custom_pools[genre])
+        for name_ in (genre, PARENT_GENRE.get(genre)):
+            found = [e for group_name, group in self.groups.items()
+                     if name_ in group.get("genres", [])
+                     for e in self.group_effects(group_name)]
+            if found:
+                return list(dict.fromkeys(found))
+        return []
 
     def from_pool(self, pool, label, i):
         order = [str(e) for e in
@@ -940,6 +977,8 @@ class Director:
         """Fija (o quita, con None) los efectos de la canción actual."""
         self.favorite = list(effects) if effects else None
         self.section = 0
+        if not self.favorite:       # quitado: se queda lo que se ve
+            return
         # si ya se está mostrando eso, no reiniciar la animación
         if self.favorite and self.effects == [
                 OFF if part[2] == OFF
@@ -952,22 +991,48 @@ class Director:
     def showing_favorite(self):
         return bool(self.favorite) and self.section == 0
 
-    def new_song(self, key, palette=None, genre=None, favorite=None):
+    waiting = False     # colores nuevos puestos, falta saber el género
+
+    def new_song(self, key, palette=None, genre=None, favorite=None,
+                 wait=False):
+        """Con wait=True cambian ya los colores y los efectos esperan a
+        choose(). Un favorito guardado no necesita esperar."""
         self.key, self.genre = key, genre
         self.favorite = list(favorite) if favorite else None
         self.palette = (palette if palette is not None
                         else palette_from_seed(seeded(key)))
         self.section = 0
-        self.pick()
+        for overlay in self.overlays:
+            overlay.new_song(key)
+        self.var_count, self.var_segments = 0, []
+        self.waiting = bool(wait and not favorite and self.effects)
+        if self.waiting:
+            self.set_palette(self.palette)
+        else:
+            self.pick()
+
+    def choose(self, genre):
+        """Ya se sabe el género (o se acabó la espera: None)."""
+        if self.waiting:
+            self.waiting, self.genre = False, genre
+            self.pick()
+
+    def set_genre(self, genre):
+        """El género llegó después: elegir de nuevo (el favorito se respeta)."""
+        self.genre, self.waiting = genre, False
+        if not self.showing_favorite:
+            self.auto = []
+            self.pick()
 
     def next(self):
         """Cambio manual (botón)."""
+        self.waiting = False
         self.section += 1
         self.pick()
 
     def pick(self):
         # Sin género conocido se elige entre todos los efectos
-        pool = GENRE_POOLS.get(self.genre) or [
+        pool = custom_pools.get(self.genre) or GENRE_POOLS.get(self.genre) or [
             e for e in EFFECTS if e not in FLASH_EFFECTS]
         order = [str(e) for e in seeded(self.key).permutation(pool)]
         # no repetir lo que se estaba mostrando
@@ -1010,16 +1075,58 @@ class Director:
                     effect = saved
             self.effects.append(effect)
 
+    def reload_variations(self):
+        """Cambió la lista de efectos elegidos."""
+        for overlay in self.overlays:
+            overlay.new_song(self.key)
+
+    def layer_effect(self, i, frame, show, kind, feats, bpm, level, count,
+                     accent):
+        """Superpone un efecto del programa sobre lo que ya se ve."""
+        saved = self.var_shows.get(i)
+        if not saved or saved[0] != (count, kind):
+            layer = Show(show.n)
+            layer.new_song(f"{self.key}|var{count}|{i}", show.palette)
+            saved = self.var_shows[i] = ((count, kind), layer)
+        layer = saved[1]
+        layer.palette = show.palette if accent is None else accent
+        top = layer.render(feats, kind, bpm)
+        mix = level * level * (3 - 2 * level)
+        both = 1 - (1 - frame) * (1 - 0.85 * top)
+        return frame + (both - frame) * mix
+
+    def set_variation(self, level, count, accent=None):
+        """Al empezar cada variación elige al azar uno o varios segmentos."""
+        self.variation = (level, count, accent)
+        if level > 0 and count != self.var_count:
+            on = [i for i, (_, _, e) in enumerate(self.segments) if e != OFF]
+            self.var_count, self.var_segments = count, []
+            if on:
+                amount = np.random.randint(1, len(on) + 1)
+                self.var_segments = sorted(
+                    int(i) for i in np.random.choice(on, amount, replace=False))
+
     def render(self, a, bpm):
         frame = np.zeros((self.n, 3))
-        for (idx, source, _), show, effect in zip(
-                self.segments, self.shows, self.effects):
+        for i, ((idx, source, _), show, effect, overlay) in enumerate(zip(
+                self.segments, self.shows, self.effects, self.overlays)):
             if effect == OFF:
                 continue
             feats = a if source == "todo" else {
                 **a["sources"][source], "silent": a["silent"]}
             try:
-                frame[idx] = show.render(feats, effect, bpm)
+                level, count, accent = self.variation
+                if i not in self.var_segments:
+                    level = 0.0
+                base = show.render(feats, effect, bpm)
+                kind = overlay.kind(count) if level > 0 else None
+                if kind in EFFECTS:
+                    base = self.layer_effect(i, base, show, kind, feats,
+                                             bpm, level, count, accent)
+                    level = 0.0
+                frame[idx] = overlay.apply(
+                    base, level, count, show.palette, feats["beat"], bpm,
+                    1 / FPS, accent)
             except Exception:
                 # un efecto que falla no debe apagar todo el show
                 if effect == "cometas":

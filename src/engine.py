@@ -81,6 +81,8 @@ if __name__ == "__main__" and sys.argv[1:] == ["--listar"]:
 import numpy as np
 
 import ambient as ambiente
+import variations
+import pace
 import effects as efectos
 import media_info as medios
 import openrgb_output as salida_openrgb
@@ -429,6 +431,7 @@ class Analyzer:
             "sources": {name: self._source(name, raw, silent)
                         for name in SOURCE_RANGES},
             "bands": bands, "beat": beat, "silent": silent,
+            "energy": float(raw.sum()), "onset": onset,
             "bass": float(bands[self.low].mean()),
             "mid": float(bands[third:2 * third].mean()),
             "high": float(bands[2 * third:].mean()),
@@ -544,6 +547,7 @@ class SpotifyWatcher(threading.Thread):
         self.http = requests.Session()
         self.lock = threading.Lock()
         self.pending = None
+        self.found_genre = None
         self.current = None
         self.status = "esperando autorización en el navegador..."
         self.stop = threading.Event()
@@ -641,16 +645,25 @@ class SpotifyWatcher(threading.Thread):
                 palette = palette_from_cover(cover)
             except Exception as e:
                 print(f"[portada] {e}", file=sys.stderr)
-        genre = self.genre(artists[0], item["name"]) if artists else None
         title = f"{', '.join(a['name'] for a in artists)} - {item['name']}"
         with self.lock:
             self.pending = {
                 "key": medios.song_key(
                     artists[0]["name"] if artists else "", item["name"]),
-                "title": title, "palette": palette, "genre": genre,
-                "genre_source": self.genre_source,
+                "title": title, "palette": palette, "genre": None,
                 "cover": cover}
+        song_id = self.pending["key"]
         self.current = key
+        genre = self.genre(artists[0], item["name"]) if artists else None
+        if genre:
+            with self.lock:
+                self.found_genre = {"key": song_id, "genre": genre,
+                                    "genre_source": self.genre_source}
+
+    def take_genre(self):
+        with self.lock:
+            found, self.found_genre = self.found_genre, None
+        return found
 
     def genre(self, artist, track):
         """Nombre del género: primero Spotify, si no viene, iTunes."""
@@ -949,6 +962,13 @@ def preview(rgb, label):
     print(f"\r{bar}\x1b[0m {label}\x1b[K", end="", flush=True)
 
 
+def var_pool(text):
+    """'wave,estrobo' -> lista válida; vacía o mal escrita, la de siempre."""
+    names = [n for n in (text or "").split(",")
+             if n in variations.KINDS or n in efectos.EFFECTS]
+    return names or list(variations.KINDS)
+
+
 def cover_text(data, size=80):
     """La portada achicada, como texto para mandarla a la ventana."""
     if not data:
@@ -972,6 +992,23 @@ def save_json(path, data):
         os.replace(path + ".tmp", path)
     except OSError as e:
         print(f"[colores] {e}", file=sys.stderr)
+
+
+GENRE_WAIT = 4.0    # segundos antes de dar la canción por "sin género"
+
+
+def load_genres(path):
+    """({canción: género}, {género: efectos}) elegidos en la ventana."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        songs = {k: v for k, v in data.get("songs", {}).items()
+                 if v in efectos.GENRE_KEYS}
+        pools = {k: [e for e in v if e in efectos.EFFECTS]
+                 for k, v in data.get("pools", {}).items()}
+        return songs, {k: v for k, v in pools.items() if v}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}, {}
 
 
 def load_favorites(path):
@@ -1054,6 +1091,9 @@ def run(cfg, on_frame, stop, should_emit=None):
                          if primary.get("segments") else cfg.segmentos)
     show = Director(primary_leds,
                     parse_segments(primary_segs_text, primary_leds), groups)
+    song_genres, pools = load_genres(cfg.generos)
+    efectos.custom_pools.clear()
+    efectos.custom_pools.update(pools)
     favorites = load_favorites(cfg.favoritos)
     own = device_shows(cfg.openrgb_propios, groups, show, {}, favorites)
 
@@ -1099,6 +1139,11 @@ def run(cfg, on_frame, stop, should_emit=None):
     last_pause_mode = "calido"
     loudness = 1.0
     fader = Transition()
+    tempo = pace.Pace(FPS)
+    genres, song_start = {}, 0.0      # géneros que llegan aparte
+    intensity = variations.Intensity(FPS)
+    variations.pool = var_pool(cfg.var_efectos)
+    varying = False
     dev_events = deque(maxlen=40)
     pending_events = []
     frame_times = deque(maxlen=40)
@@ -1130,14 +1175,16 @@ def run(cfg, on_frame, stop, should_emit=None):
         for _, d in all_directors():
             d.set_palette(palette)
 
-    def change_song(key, palette=None, genre_cat=None, image=None):
+    def change_song(key, palette=None, genre_cat=None, image=None,
+                    wait=False):
         nonlocal base_palette, color_index, cover
         cover = cover_text(image)
         analyzer.reset()
+        intensity.reset()
         begin_fade()
         for name, d in all_directors():
             d.new_song(key, palette, genre_cat,
-                       favorite_for(favorites, key, name))
+                       favorite_for(favorites, key, name), wait)
         base_palette = show.palette
         color_index = int(colors.get(key, 0))
         if color_index or manual is not None:
@@ -1178,7 +1225,9 @@ def run(cfg, on_frame, stop, should_emit=None):
             active = media.active if media_on else None
             while media and not media.events.empty():
                 kind, found = media.events.get()
-                if media_on:
+                if kind == "genre":
+                    genres.setdefault(found["key"], found)
+                elif media_on:
                     ready.append(tracker.media(
                         kind, found, watcher if spotify_on else None, now))
             song = watcher.take() if spotify_on else None
@@ -1187,14 +1236,41 @@ def run(cfg, on_frame, stop, should_emit=None):
             ready.append(tracker.tick(now))
             for song in filter(None, ready):
                 song_key, title = song["key"], song["title"]
-                genre = song["genre"]
-                genre_source = song.get("genre_source") or (
-                    "itunes" if genre else "none")
-                change_song(song_key, song["palette"], genre_category(genre),
-                            song.get("cover"))
+                if song.get("update"):      # misma canción, mejores datos
+                    if song["palette"] is not None:
+                        begin_fade()
+                        base_palette = song["palette"]
+                        recolor(song_key)
+                    if song.get("cover"):
+                        cover = cover_text(song["cover"])
+                    log_event("TRACK", f"actualizada: {title}")
+                    continue
+                song_start = now
+                known = genres.get(song_key, {})
+                genre = song["genre"] or known.get("genre") or ""
+                genre_source = song.get("genre_source") or known.get(
+                    "genre_source") or ("itunes" if genre else "none")
+                change_song(song_key, song["palette"],
+                            song_genres.get(song_key) or genre_category(genre),
+                            song.get("cover"),
+                            wait=not genre and song_key not in song_genres)
                 log_event("TRACK", f"{title} [{genre or 'sin género'} / "
                                    f"{genre_source}]")
                 print(f"\n♪ {title} [{genre or 'sin género'}]")
+            found = watcher.take_genre() if spotify_on else None
+            if found:               # el de Spotify tiene prioridad
+                genres[found["key"]] = found
+            found = genres.get(song_key)
+            if found and found["genre"] != genre and (
+                    not genre or found["genre_source"] == "spotify"):
+                genre, genre_source = found["genre"], found["genre_source"]
+                log_event("TRACK", f"género: {genre} ({genre_source})")
+            # los efectos cambian una sola vez: con el género o sin él
+            if any(d.waiting for _, d in all_directors()) and (
+                    genre or now - song_start >= GENRE_WAIT):
+                begin_fade()
+                for _, d in all_directors():
+                    d.choose(genre_category(genre))
             if getattr(cfg, "consultar", False):
                 cfg.consultar = False
                 if watcher:
@@ -1265,6 +1341,17 @@ def run(cfg, on_frame, stop, should_emit=None):
                         colors.pop(song_key, None)
                     save_json(cfg.colores, colors)
                 log_event("CMD", f"paleta {color_index + 1}/{COLOR_VARIANTS}")
+            if getattr(cfg, "releer_generos", False):
+                cfg.releer_generos = False
+                before = song_genres.get(song_key), dict(efectos.custom_pools)
+                song_genres, pools = load_genres(cfg.generos)
+                efectos.custom_pools.clear()
+                efectos.custom_pools.update(pools)
+                if before != (song_genres.get(song_key), pools):
+                    begin_fade()
+                    for _, d in all_directors():
+                        d.set_genre(song_genres.get(song_key)
+                                    or genre_category(genre))
             if getattr(cfg, "releer_favoritos", False):
                 cfg.releer_favoritos = False
                 favorites = load_favorites(cfg.favoritos)
@@ -1315,8 +1402,33 @@ def run(cfg, on_frame, stop, should_emit=None):
                 change_song(f"cancion-{songs}-{time.time()}")
                 log_event("TRACK", f"cambio por silencio (#{songs})")
 
+            wanted = getattr(cfg, "var_nuevos", None)
+            if wanted is not None:
+                cfg.var_nuevos = None
+                variations.pool = var_pool(wanted)
+                for _, d in all_directors():
+                    d.reload_variations()
+            if getattr(cfg, "probar_variacion", False):
+                cfg.probar_variacion = False
+                intensity.trigger()
+                cfg.prueba_hasta = now + 12
+            level = intensity.process(a["energy"], a["onset"], a["silent"],
+                                      cfg.var_sens, cfg.var_max)
+            # la prueba funciona aunque la opción esté apagada
+            if not (cfg.variaciones or now < getattr(cfg, "prueba_hasta", 0)):
+                level = 0.0
+            if (level > 0) != varying:
+                varying = level > 0
+                log_event("VAR", "inicio" if varying else "fin")
+            for _, d in all_directors():
+                d.set_variation(level, intensity.count, intensity.accent)
+
             t_ren = time.perf_counter()
-            efectos.set_speed(cfg.velocidad)
+            speed = cfg.velocidad
+            quick = tempo.process(analyzer.bpm, a["beat"], a["silent"])
+            if cfg.vel_ritmo:       # la barra de velocidad es la base
+                speed *= cfg.vel_lenta + (cfg.vel_rapida - cfg.vel_lenta) * quick
+            efectos.set_speed(speed)
             smooth = float(np.clip(cfg.suavizado, 0, 1))
             beats += bool(a["beat"])
             frame = fader.mix("", show.render(a, analyzer.bpm), a,
@@ -1428,7 +1540,16 @@ def run(cfg, on_frame, stop, should_emit=None):
                     "enabled": spec["enabled"],
                 }
 
+            variation = None
+            if varying and show.overlays:
+                variation = {
+                    "kind": show.overlays[0].kind(intensity.count),
+                    "rare": intensity.accent is not None,
+                    "segments": {name: d.var_segments
+                                 for name, d in all_directors()}}
+
             payload = {
+                "variation": variation,
                 "own": {name: {"rgb": col.tobytes().hex(),
                                "effects": own[name].effects}
                         for name, col in own_rgb.items() if name in own},
@@ -1608,10 +1729,26 @@ def serve_gui(args):
                 args.identificar = (kind, target)
             elif line.startswith("colors"):
                 args.otros_colores = True
+            elif line.startswith("genres"):
+                args.releer_generos = True
             elif line.startswith("favorites"):
                 args.releer_favoritos = True
             elif line.startswith("poll"):
                 args.consultar = True
+            elif line.startswith("variations "):
+                _, on, sens, longest = line.split()
+                args.variaciones = on == "1"
+                args.var_sens, args.var_max = float(sens), float(longest)
+            elif line.startswith("varpool "):
+                args.var_nuevos = line.split(None, 1)[1]
+            elif line.startswith("speedrhythm "):
+                _, on, slow, fast = line.split()
+                args.vel_ritmo = on == "1"
+                args.vel_lenta, args.vel_rapida = float(slow), float(fast)
+            elif line.startswith("vartest"):
+                args.probar_variacion = True
+            elif line.startswith("visible "):
+                state["interval"] = 0.045 if line.split()[1] == "1" else 0.5
             elif line.startswith("next"):
                 args.siguiente = True
             elif line.startswith("stop"):
@@ -1625,7 +1762,7 @@ def serve_gui(args):
             state["reader"] = True
             threading.Thread(target=read_commands, daemon=True).start()
         now_t = time.monotonic()
-        if now_t - state["sent"] > 0.045:
+        if now_t - state["sent"] > state.get("interval", 0.045):
             state["sent"] = now_t
             return True
         return False
@@ -1677,6 +1814,9 @@ def main():
                    help="desactivar detección multimedia del sistema")
     p.add_argument("--apagar-tras", type=float, default=5,
                    help="minutos de silencio para apagar, 0 = nunca")
+    p.add_argument("--generos", default=os.path.join(
+        os.path.expanduser("~"), ".luces_generos.json"),
+        help="géneros corregidos y efectos por género")
     p.add_argument("--favoritos", default=os.path.join(
         os.path.expanduser("~"), ".luces_favoritos.json"),
         help=argparse.SUPPRESS)
@@ -1692,6 +1832,18 @@ def main():
                    help="suavizar cambios bruscos, 0.0 a 1.0")
     p.add_argument("--delay-ms", type=int, default=0,
                    help="retraso de sincronización en ms (ej. Bluetooth)")
+    p.add_argument("--variaciones", action="store_true",
+                   help="variar los efectos cuando sube el ritmo")
+    p.add_argument("--var-sens", type=float, default=0.5,
+                   help="sensibilidad de las variaciones, 0.0 a 1.0")
+    p.add_argument("--var-max", type=float, default=15,
+                   help="duración máxima de una variación, en segundos")
+    p.add_argument("--var-efectos", default="",
+                   help="qué puede salir en las variaciones, con comas")
+    p.add_argument("--vel-ritmo", action="store_true",
+                   help="ajustar la velocidad según el ritmo")
+    p.add_argument("--vel-lenta", type=float, default=0.7)
+    p.add_argument("--vel-rapida", type=float, default=1.4)
     p.add_argument("--mic", action="store_true", help="usar el micrófono")
     p.add_argument("--dispositivo", help='dispositivo de captura, o "App: chrome.exe"')
     p.add_argument("--listar", action="store_true", help="listar dispositivos")

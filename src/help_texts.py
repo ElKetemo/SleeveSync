@@ -1,5 +1,7 @@
 """Textos de ayuda que aparecen al pasar el mouse."""
 import tkinter as tk
+
+import window_place
 from tkinter import ttk
 
 # clave: el texto de la etiqueta, casilla o botón
@@ -126,11 +128,13 @@ class Tooltip:
         win.update_idletasks()
         x = self.widget.winfo_rootx()
         y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
-        # que no se salga de la pantalla
-        if y + win.winfo_reqheight() > self.widget.winfo_screenheight() - 40:
-            y = self.widget.winfo_rooty() - win.winfo_reqheight() - 4
-        x = min(x, self.widget.winfo_screenwidth() - win.winfo_reqwidth() - 8)
-        win.wm_geometry(f"+{max(0, x)}+{max(0, y)}")
+        # que no se salga del monitor donde está el programa
+        width, height = win.winfo_reqwidth(), win.winfo_reqheight()
+        _, top, _, available = window_place.screen(self.widget)
+        if y + height > top + available:
+            y = self.widget.winfo_rooty() - height - 4
+        x, y = window_place.keep_inside(self.widget, x, y, width, height)
+        win.wm_geometry(f"+{x}+{y}")
 
     def hide(self, _=None):
         try:

@@ -40,18 +40,39 @@ def clean_video(artist, title):
     return artist, title
 
 
+def bare_title(title):
+    """Título sin "(Remastered)", "[Live]", "- Radio Edit", etc."""
+    return norm(re.sub(r"\(.*?\)|\[.*?\]| - .*$", "", title or ""))
+
+
 def itunes_genre(http, artist, track):
     """Género según la búsqueda pública de iTunes, o None."""
     try:
         r = http.get(
             "https://itunes.apple.com/search", timeout=5,
             params={"term": f"{artist} {track}", "media": "music",
-                    "entity": "song", "limit": 5, "country": "US"})
+                    "entity": "song", "limit": 15, "country": "US"})
         r.raise_for_status()
         wanted = norm(artist)
-        for found in r.json().get("results", []):
-            if wanted and wanted in norm(found.get("artistName")):
+        same_artist = [f for f in r.json().get("results", [])
+                       if wanted and wanted in norm(f.get("artistName"))]
+        title = bare_title(track)
+        for found in same_artist:
+            if title and title == bare_title(found.get("trackName")):
                 return found.get("primaryGenreName")
+        if not same_artist:     # la búsqueda con título no trajo al artista
+            r = http.get(
+                "https://itunes.apple.com/search", timeout=5,
+                params={"term": artist, "media": "music", "entity": "song",
+                        "limit": 15, "country": "US"})
+            r.raise_for_status()
+            same_artist = [f for f in r.json().get("results", [])
+                           if wanted and wanted in norm(f.get("artistName"))]
+        # no está la canción: el género más común del artista
+        genres = [f["primaryGenreName"] for f in same_artist
+                  if f.get("primaryGenreName")]
+        if genres:
+            return max(genres, key=genres.count)
     except Exception as e:
         print(f"[género iTunes] {e}", file=sys.stderr)
     return None
@@ -76,6 +97,8 @@ class MediaWatcher(threading.Thread):
             requests = None
         self.http = requests
         self.app = app              # solo esta aplicación (p. ej. chrome.exe)
+        self.genres = {}            # {canción: género ya consultado}
+        self.tasks = set()
         self.events = queue.Queue()
         self.enabled = threading.Event()
         self.stop = threading.Event()
@@ -159,10 +182,21 @@ class MediaWatcher(threading.Thread):
                 song["palette"] = palette_from_cover(data)
         except Exception as e:
             print(f"[miniatura] {e}", file=sys.stderr)
-        if self.http and artist:
-            song["genre"] = await asyncio.to_thread(
-                itunes_genre, self.http, artist, title)
+        song["genre"] = self.genres.get(song["key"])
         self.events.put(("details", song))
+        # el género llega aparte, sin demorar la portada ni los colores
+        if self.http and artist and not song["genre"]:
+            task = asyncio.create_task(
+                self.send_genre(song["key"], artist, title))
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
+
+    async def send_genre(self, key, artist, title):
+        found = await asyncio.to_thread(itunes_genre, self.http, artist, title)
+        if found:
+            self.genres[key] = found
+            self.events.put(("genre", {"key": key, "genre": found,
+                                       "genre_source": "itunes"}))
 
     async def thumbnail(self, reference):
         if reference is None:
@@ -187,14 +221,19 @@ class SongTracker:
 
     def reset(self):
         self.key, self.from_spotify, self.waiting = None, False, None
+        self.has_palette = False
 
     def apply(self, song, from_spotify):
         self.waiting = None
-        # repetir solo si ahora llegan los datos buenos de Spotify
-        if song["key"] == self.key and (self.from_spotify or not from_spotify):
+        update = song["key"] == self.key
+        colored = song.get("palette") is not None
+        # repetir solo si llegan los datos de Spotify o la portada que faltaba
+        if update and (self.from_spotify or not (
+                from_spotify or (colored and not self.has_palette))):
             return None
         self.key, self.from_spotify = song["key"], from_spotify
-        return song
+        self.has_palette = colored or (update and self.has_palette)
+        return {**song, "update": update}
 
     def media(self, kind, song, watcher, now):
         """watcher: el de Spotify si está activado, o None."""
@@ -208,7 +247,9 @@ class SongTracker:
         waiting = self.waiting
         if waiting and waiting["song"]["ident"] == song["ident"]:
             waiting["song"] = song
-            if not waiting["spotify"] or now >= waiting["until"]:
+            # con portada se aplica ya; Spotify corrige después si hace falta
+            if (not waiting["spotify"] or song.get("palette") is not None
+                    or now >= waiting["until"]):
                 return self.apply(song, False)
         return None
 

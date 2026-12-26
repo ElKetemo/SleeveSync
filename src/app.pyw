@@ -19,6 +19,17 @@ import traceback
 from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 
 import names as nombres
+import animation
+import switches
+import taskbar
+import popup
+import volume
+import player_bar
+import timeline
+import effects_window
+import variations
+import window_place
+import updates
 import paths as rutas
 
 # Con pythonw no hay consola: evitamos errores al imprimir
@@ -82,6 +93,7 @@ try:
     import backup as respaldo
     import openrgb_output as salida_openrgb
     import song_header as tarjeta
+    from song_header import mix_color as song_header_mix
 except Exception:
     tk.Tk().withdraw()
     report(*sys.exc_info())
@@ -90,8 +102,10 @@ except Exception:
 CONFIG = os.path.join(os.path.expanduser("~"), ".luces_config.json")
 FAVORITES = os.path.join(os.path.expanduser("~"), ".luces_favoritos.json")
 COLORS = os.path.join(os.path.expanduser("~"), ".luces_colores.json")
+GENRES_FILE = os.path.join(os.path.expanduser("~"), ".luces_generos.json")
 W = 640                 # ancho del editor de segmentos
 DEV_W = 365             # ancho del panel de modo desarrollador
+VAR_LINE = {"oscuro": "#ffd54a", "claro": "#d9a400"}
 VU = 0                  # el medidor está en la sección de intensidad
 TINT = {"oscuro": 0.42, "claro": 0.28}     # fuerza del color de la canción
 PALETTE_KEYS = ("auto", "calido", "cyberpunk", "hielo", "propia")
@@ -365,6 +379,10 @@ def discover_wled_devices():
     return sorted(found_by_key.values(), key=lambda d: (d["name"].lower(), d["host"]))
 
 
+HOTKEY_LABELS = {"encender": "hotkey_toggle", "efecto": "hotkey_effect",
+                 "perfil": "hotkey_profile", "favorito": "hotkey_favorite"}
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -381,6 +399,7 @@ class App:
         self._led_colors_cache = []
         self._seg_fx_items = []
         self._seg_fx_cache = []
+        self._var_lines = []
         self._spec_items = []
         self._spec_vals_cache = []
         self._beat_items = []
@@ -430,6 +449,9 @@ class App:
         self.volume_bright = tk.BooleanVar(
             value=saved.get("volume_brightness", False))
         self.use_spotify = tk.BooleanVar(value=saved.get("use_spotify", True))
+        self.variations = tk.BooleanVar(value=saved.get("variations", False))
+        self.var_sens = tk.IntVar(value=saved.get("variation_sensitivity", 50))
+        self.var_max = tk.IntVar(value=saved.get("variation_max", 15))
         self.on_close_key = saved.get("on_close", "preguntar")
         if self.on_close_key not in CLOSE_KEYS:
             self.on_close_key = "preguntar"
@@ -446,6 +468,12 @@ class App:
         self.vol_off = tk.DoubleVar(value=saved.get("volume_off", -45))
         self.vol_min = tk.DoubleVar(value=saved.get("volume_min", 0))
         self.vol_off_text, self.vol_min_text = tk.StringVar(), tk.StringVar()
+        self.speed_rhythm = tk.BooleanVar(
+            value=saved.get("speed_rhythm", False))
+        self.speed_slow = tk.DoubleVar(value=saved.get("speed_slow", 70))
+        self.speed_fast = tk.DoubleVar(value=saved.get("speed_fast", 140))
+        self.speed_slow_text = tk.StringVar()
+        self.speed_fast_text = tk.StringVar()
 
         self.use_openrgb = tk.BooleanVar(value=saved.get("openrgb", False))
         self.openrgb_address = tk.StringVar(value=saved.get(
@@ -515,6 +543,29 @@ class App:
         self.groups = self.restore_groups(saved)
         self.group = tk.StringVar(value=next(iter(self.groups), ""))
         self.group_label = tk.StringVar()
+        self.var_segments = set()
+        self.timeline = None
+        self.segment_open = False
+        self.folded = set(saved.get("folded", []))
+        self.var_notice = ""
+        self.animations = tk.BooleanVar(value=saved.get("animations", True))
+        view = saved.get("led_view", "smooth")
+        self.led_view = view if view in ("smooth", "eco", "off") else "smooth"
+        self.last_draw = 0.0
+        self.shown_running = False
+        pool = saved.get("variation_effects") or variations.KINDS
+        self.var_pool = [k for k in pool if k in variations.KINDS
+                         or k in efectos.EFFECTS] or list(variations.KINDS)
+        self.effects_window = None
+        self.genre_window = None
+        self.genre_data = self.load_genre_data()
+        self.song_genre = tk.StringVar()
+        self.new_version = self.shown_version = None
+        self.header_song = None
+        self.animator = animation.Animator(self.root, self.can_animate)
+        self.switches = switches.Switches(
+            self.root, lambda: THEMES[self.theme]["accent"], self.can_animate)
+        self.engine_visible = None
         self.info_window = None
         self.new_name = tk.StringVar()
         self.effect_vars = {e: tk.BooleanVar(value=False)
@@ -545,6 +596,7 @@ class App:
         self.dev_log_lines = []
         self.dev_last = None
         self.dev_vars = {}
+        self.dev_window = None
         self.active_tab_index = 0
         self.tooltips = []
         self.target_map = {}
@@ -560,6 +612,9 @@ class App:
 
         # Tareas pesadas en segundo plano: la ventana abre al instante
         root.after(20, self.start_background_checks)
+        root.after(900, self.ensure_tray)
+        root.bind("<Map>", self.window_shown, add="+")
+        root.after(1500, self.check_updates)
         self.refresh()
 
     # ---------------------------------------------------------- i18n helpers
@@ -828,6 +883,7 @@ class App:
         self.target_combo.config(values=self.target_choices())
         self.editing.set(self.label_for_target(kind, tid))
         self.selected, self.drag = 0, None
+        self.close_segment_box()
         self.colors, self.effects = None, []
         self.copy_button.config(
             state="normal" if kind == "openrgb" else "disabled")
@@ -891,6 +947,7 @@ class App:
         self._led_colors_cache = []
         self._seg_fx_items = []
         self._seg_fx_cache = []
+        self._var_lines = []
         self._spec_items = []
         self._spec_vals_cache = []
         self._beat_items = []
@@ -926,10 +983,9 @@ class App:
         main.columnconfigure(0, weight=1)
 
         # Panel lateral de modo desarrollador (oculto si dev_mode=False)
-        self.dev_panel = ttk.Frame(self.outer, width=DEV_W)
-        self.build_dev_panel(self.dev_panel)
-        if self.dev_mode:
-            self.dev_panel.grid(row=0, column=1, sticky="ns", padx=(14, 0))
+        self.create_dev_window(hidden=True)
+        if self.dev_mode:       # cuando la principal ya está en pantalla
+            self.root.after(400, self.show_dev_window)
 
         # --- 1. Header superior
         header = ttk.Frame(main)
@@ -939,20 +995,16 @@ class App:
         title_box.grid(row=0, column=0, sticky="w")
         ttk.Label(title_box, text=self.tr("app_title"),
                   style="Title.TLabel").pack(side="left")
-        self.badge_label = ttk.Label(title_box, textvariable=self.badge_text,
-                                     style="BadgeOff.TLabel", padding=(8, 2))
-        self.badge_label.pack(side="left", padx=(10, 0))
-
         # --- 2. Barra compacta de Perfil
-        pbar = ttk.Frame(main)
-        pbar.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        pbar = ttk.Frame(header)
+        pbar.grid(row=0, column=1, sticky="e")
         lbl_prof = ttk.Label(pbar, text=self.tr("profile_label"))
         lbl_prof.pack(side="left")
         self.tip(lbl_prof, "help_profile", icon=True)
         self.profile_combo = ttk.Combobox(
-            pbar, textvariable=self.profile, width=24, state="readonly",
+            pbar, textvariable=self.profile, width=16, state="readonly",
             values=sorted(self.profiles))
-        self.profile_combo.pack(side="left", padx=8)
+        self.profile_combo.pack(side="left", padx=6)
         self.profile_combo.bind(
             "<<ComboboxSelected>>",
             lambda _: self.load_profile(self.profile.get()))
@@ -960,7 +1012,7 @@ class App:
                          ("profile_save_as", self.save_profile_as),
                          ("profile_delete", self.delete_profile)):
             ttk.Button(pbar, text=self.tr(key), command=cmd).pack(
-                side="left", padx=(0, 5))
+                side="left", padx=(4, 0))
 
         # --- 3. Tarjeta de Reproducción Actual (Canción + Favorito + Controles)
         self.build_now_playing_card(main)
@@ -982,7 +1034,8 @@ class App:
         self.notebook.add(settings_tab, text=self.tr("tab_settings"))
 
         # Info: a la derecha del todo, separado de las pestañas
-        info = ttk.Button(main, text="ⓘ Info", command=self.show_info,
+        info = self.info_button = ttk.Button(
+            main, text=self.info_label(), command=self.show_info,
                           style="Info.TButton")
         info.place(in_=self.notebook, relx=1.0, y=0, anchor="ne")
         info.lift()
@@ -1058,69 +1111,27 @@ class App:
         c = THEMES[self.theme]
         head = self.header = tarjeta.SongHeader(card, c, TINT[self.theme])
         head.canvas.grid(row=0, column=0, columnspan=2, sticky="ew")
-        fav_btn = ttk.Button(head.canvas, text=self.tr("btn_save_favorite"),
-                             command=self.add_favorite)
-        head.add_button(fav_btn)
-        self.tip(fav_btn, "help_save_fav")
+        # Barra de reproducción y botones, sobre el color de la canción
+        if self.timeline is None:
+            self.timeline = timeline.Timeline()
+        self.player = player_bar.PlayerBar(
+            head, self.timeline, self.player_action, self.player_visible,
+            self.is_favorite)
+        self.player.tips = {
+            "effect": self.tr("btn_change_effect"),
+            "colors": self.tr("btn_change_colors"),}
 
-        # Controles multimedia y acciones de efectos debajo de la canción
-        ctrl_row = ttk.Frame(card, style="Card.TFrame")
-        ctrl_row.grid(row=1, column=0, columnspan=2, sticky="ew", padx=10,
-                      pady=(4, 0))
-        ctrl_row.columnconfigure(1, weight=1)
-
-        media_box = ttk.Frame(ctrl_row, style="Card.TFrame")
-        media_box.grid(row=0, column=0, sticky="w")
-        for key, action in (("media_prev", "anterior"),
-                            ("media_play_pause", "pausa"),
-                            ("media_next", "siguiente")):
-            ttk.Button(media_box, text=self.tr(key),
-                       command=lambda a=action: self.playback(a)).pack(
-                           side="left", padx=(0, 4))
-
-        fx_box = ttk.Frame(ctrl_row, style="Card.TFrame")
-        fx_box.grid(row=0, column=2, sticky="e")
-        ttk.Button(fx_box, text=self.tr("btn_change_effect"),
-                   command=lambda: self.send("next")).pack(
-                       side="left", padx=(0, 4))
-        col_btn = ttk.Button(fx_box, text=self.tr("btn_change_colors"),
-                             command=lambda: self.send("colors"))
-        col_btn.pack(side="left")
-        self.tip(col_btn, "help_change_colors")
-
-        # Colores fijos y qué hacer en las pausas
-        look = ttk.Frame(card, style="Card.TFrame")
-        look.grid(row=2, column=0, columnspan=2, sticky="ew", padx=10,
-                  pady=(8, 0))
-        lbl = ttk.Label(look, text=self.tr("lbl_palette"), style="Card.TLabel")
-        lbl.pack(side="left")
-        self.tip(lbl, "help_palette", icon=True)
-        self.palette_var.set(self.tr(f"palette_{self.palette_key}"))
-        box = ttk.Combobox(
-            look, textvariable=self.palette_var, width=15, state="readonly",
-            values=[self.tr(f"palette_{k}") for k in PALETTE_KEYS])
-        box.pack(side="left", padx=6)
-        box.bind("<<ComboboxSelected>>", self.change_palette)
-        self.swatches = tk.Canvas(look, width=84, height=20,
-                                  highlightthickness=0, cursor="hand2")
-        self.swatches.pack(side="left")
-        self.swatches.bind("<Button-1>", self.pick_color)
-
-        self.pause_var.set(self.pause_label(self.pause_key))
-        box = ttk.Combobox(
-            look, textvariable=self.pause_var, width=19, height=18,
-            state="readonly",
-            values=[self.pause_label(k) for k in self.pause_options()])
-        box.pack(side="right")
-        box.bind("<<ComboboxSelected>>", self.change_pause)
-        lbl = ttk.Label(look, text=self.tr("lbl_pause"), style="Card.TLabel")
-        lbl.pack(side="right", padx=(0, 6))
-        self.tip(lbl, "help_pause", icon=True)
+        self.player.tips.update({
+            key: self.tr(f"tip_{key}")
+            for key in ("volume", "prev", "next", "play", "pause",
+                        "star", "unstar")})
+        # "Editar" junto al género abre la lista de géneros
+        head.on_link = self.open_genre_list
 
         # Línea discreta de estado / conexiones
         self.conn_label = ttk.Label(card, textvariable=self.conn_text,
                                     style="CardMuted.TLabel", wraplength=W - 12)
-        self.conn_label.grid(row=3, column=0, columnspan=2, sticky="w",
+        self.conn_label.grid(row=1, column=0, columnspan=2, sticky="w",
                              padx=10, pady=(6, 0))
 
     def card_colors(self):
@@ -1176,7 +1187,7 @@ class App:
         split_combo.bind("<<ComboboxSelected>>", self.choose_split)
 
         # Canvas con vista en vivo + regla de LEDs + bloques de segmentos
-        self.canvas = tk.Canvas(lights, width=self.canvas_w, height=136,
+        self.canvas = tk.Canvas(lights, width=self.canvas_w, height=142,
                                 highlightthickness=0)
         self.canvas.grid(row=2, column=0, sticky="ew")
         self.canvas.bind("<ButtonPress-1>", self.press)
@@ -1189,12 +1200,20 @@ class App:
         self.canvas_hint_lbl = ttk.Label(lights, style="Muted.TLabel",
                                          wraplength=self.canvas_w,
                                          text=self.tr("canvas_hint"))
+        self.var_notice = ""       # etiqueta nueva
         self.canvas_hint_lbl.grid(row=3, column=0, sticky="ew", pady=(1, 4))
 
         # Editor del segmento seleccionado (con Nombre editable!)
-        box = ttk.LabelFrame(lights, text=self.tr("seg_frame_title"),
-                             padding=(10, 6))
+        # solo se ve mientras hay un segmento elegido
+        box = self.seg_box = ttk.LabelFrame(lights, padding=(10, 6))
+        head = ttk.Frame(box)
+        ttk.Label(head, text=self.tr("seg_frame_title")).pack(side="left")
+        ttk.Button(head, text="✕", width=2, style="Fold.TButton",
+                   command=self.close_segment_box).pack(side="left", padx=6)
+        box["labelwidget"] = head
         box.grid(row=5, column=0, sticky="ew", pady=6)
+        if not self.segment_open:
+            box.grid_remove()
         box.columnconfigure(1, weight=1)
         box.columnconfigure(3, weight=1)
 
@@ -1262,9 +1281,8 @@ class App:
                    command=self.delete).pack(side="left", padx=(5, 0))
 
         # Intensidad y respuesta de audio
-        ibox = ttk.LabelFrame(lights, text=self.tr("intensity_frame_title"),
-                              padding=(10, 6))
-        ibox.grid(row=6, column=0, sticky="ew")
+        ibox = self.section(lights, "intensity_frame_title", "intensity",
+                            row=6, sticky="ew")
         ibox.columnconfigure(1, weight=1)
         for i, (key, tip_key, var, low, high, command, shown) in enumerate([
                 ("lbl_brightness", "help_brightness", self.brightness, 0, 100,
@@ -1317,11 +1335,232 @@ class App:
                       anchor="e").grid(row=i, column=2)
         self.show_volume_box()
 
+        chk_sr = ttk.Checkbutton(
+            ibox, text=self.tr("chk_speed_rhythm"),
+            variable=self.speed_rhythm, command=self.set_speed_rhythm)
+        chk_sr.grid(row=7, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self.tip(chk_sr, "help_speed_rhythm", icon=True)
+
+        sbox = self.rhythm_box = ttk.Frame(ibox)
+        sbox.grid(row=8, column=0, columnspan=3, sticky="ew")
+        sbox.columnconfigure(1, weight=1)
+        for i, (key, var, low, high, shown) in enumerate([
+                ("lbl_speed_slow", self.speed_slow, 25, 100,
+                 self.speed_slow_text),
+                ("lbl_speed_fast", self.speed_fast, 100, 200,
+                 self.speed_fast_text)]):
+            ttk.Label(sbox, text=self.tr(key)).grid(
+                row=i, column=0, sticky="w", padx=(20, 0))
+            ttk.Scale(sbox, from_=low, to=high, variable=var,
+                      command=self.send_speed_rhythm).grid(
+                          row=i, column=1, sticky="ew", padx=8, pady=1)
+            ttk.Label(sbox, textvariable=shown, width=7,
+                      anchor="e").grid(row=i, column=2)
+        self.show_rhythm_box()
+
         chk_sp = ttk.Checkbutton(
             ibox, text=self.tr("chk_use_spotify"),
             variable=self.use_spotify, command=self.set_spotify)
-        chk_sp.grid(row=7, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        chk_sp.grid(row=9, column=0, columnspan=3, sticky="w", pady=(4, 0))
         self.tip(chk_sp, "help_use_spotify", icon=True)
+
+        self.build_variations(lights)
+
+    def section(self, parent, title, name, **grid):
+        """Recuadro con una flechita para plegarlo; devuelve su interior."""
+        box = ttk.LabelFrame(parent, padding=(10, 6))
+        box.grid(column=0, **grid)
+        box.columnconfigure(0, weight=1)
+        inner = ttk.Frame(box)
+        inner.grid(row=0, column=0, sticky="ew")
+        # sin esta línea el recuadro no se achica al ocultar el interior
+        ttk.Frame(box, height=1).grid(row=1, column=0)
+
+        def show():
+            folded = name in self.folded
+            button.config(text=("▸ " if folded else "▾ ") + self.tr(title))
+            if folded:
+                inner.grid_remove()
+                box.configure(style="Folded.TLabelframe", padding=0)
+            else:
+                inner.grid()
+                box.configure(style="TLabelframe", padding=(10, 6))
+
+        def toggle():
+            self.folded.symmetric_difference_update([name])
+            show()
+            self.save()
+
+        button = ttk.Button(box, style="Fold.TButton", command=toggle)
+        box["labelwidget"] = button
+        show()
+        return inner
+
+    def close_segment_box(self):
+        self.segment_open = False
+        self.seg_box.grid_remove()
+
+    def open_segment_box(self):
+        self.segment_open = True
+        self.seg_box.grid()
+
+    def build_variations(self, lights):
+        box = self.section(lights, "var_title", "variations",
+                           row=7, sticky="ew", pady=(6, 0))
+        box.columnconfigure(1, weight=1)
+        check = ttk.Checkbutton(box, text=self.tr("var_enable"),
+                                variable=self.variations,
+                                command=self.toggle_variations)
+        check.grid(row=0, column=0, columnspan=2, sticky="w")
+        self.tip(check, "help_variations", icon=True)
+        buttons = ttk.Frame(box)
+        buttons.grid(row=0, column=2, sticky="e")
+        ttk.Button(buttons, text=self.tr("var_effects_button"),
+                   command=self.open_effects_window).pack(side="left",
+                                                          padx=(0, 6))
+        ttk.Button(buttons, text=self.tr("var_test"),
+                   command=self.test_variation).pack(side="left")
+        self.var_max_text = tk.StringVar(value=f"{self.var_max.get()} s")
+        for row, (key, var, low, high) in enumerate(
+                [("var_sensitivity", self.var_sens, 0, 100),
+                 ("var_duration", self.var_max, 5, 40)], 1):
+            ttk.Label(box, text=self.tr(key)).grid(row=row, column=0,
+                                                   sticky="w")
+            ttk.Scale(box, from_=low, to=high, variable=var,
+                      command=self.set_variations).grid(
+                          row=row, column=1, sticky="ew", padx=8)
+        ttk.Label(box, textvariable=self.var_max_text, width=6,
+                  anchor="e").grid(row=2, column=2)
+
+    def variation_values(self):
+        sens = max(0, min(100, int(float(self.var_sens.get())))) / 100
+        return sens, max(5, min(40, int(float(self.var_max.get()))))
+
+    def show_variation(self, info):
+        """Avisa bajo los segmentos cuál varía mientras dura."""
+        segments, notice = set(), ""
+        if info:
+            name = ""
+            if self.target_kind == "openrgb":
+                name = self.target_id
+            elif f"wled:{self.target_id}" in info["segments"]:
+                name = f"wled:{self.target_id}"
+            segments = set(info["segments"].get(name, []))
+            if segments:
+                notice = self.tr(
+                    "var_active", kind=(
+                        self.tr(f"var_kind_{info['kind']}")
+                        if info["kind"] in variations.KINDS
+                        else nombres.effect(self.lang, info["kind"])),
+                    segments=", ".join(str(i + 1) for i in sorted(segments)))
+                if info["rare"]:
+                    notice += " · " + self.tr("var_rare")
+        self.var_segments = segments
+        label = getattr(self, "canvas_hint_lbl", None)
+        if label and notice != self.var_notice:
+            label.config(text=notice or self.tr("canvas_hint"),
+                         style="Notice.TLabel" if notice else "Muted.TLabel")
+        appeared = notice and notice != self.var_notice
+        self.var_notice = notice
+        if appeared:
+            self.flash_notice()
+
+    def can_animate(self):
+        try:
+            return (self.animations.get()
+                    and self.root.state() not in ("withdrawn", "iconic"))
+        except tk.TclError:
+            return False
+
+    def set_animations(self):
+        self.header.animate = self.animations.get()
+        self.save()
+
+    def flash_notice(self):
+        """El aviso y las líneas aparecen resaltados y se asientan."""
+        c = THEMES[self.theme]
+
+        def apply(t):
+            ttk.Style().configure(
+                "Notice.TLabel", background=c["bg"],
+                foreground=song_header_mix(c["accent"], c["fg"], t))
+            for line, i in self._var_lines:
+                if i in self.var_segments:
+                    self.canvas.itemconfigure(line, fill=song_header_mix(
+                        c["fg"], VAR_LINE[self.theme], t))
+
+        self.animator.run("notice", apply)
+
+    def load_genre_data(self):
+        try:
+            with open(GENRES_FILE, encoding="utf-8") as f:
+                data = json.load(f)
+            return {"songs": dict(data.get("songs", {})),
+                    "pools": dict(data.get("pools", {}))}
+        except (OSError, ValueError, AttributeError, TypeError):
+            return {"songs": {}, "pools": {}}
+
+    def save_genres(self):
+        try:
+            with open(GENRES_FILE + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(self.genre_data, f, ensure_ascii=False)
+            os.replace(GENRES_FILE + ".tmp", GENRES_FILE)
+        except OSError as error:
+            self.notify(str(error))
+        self.send("genres")
+
+    def set_song_genre(self):
+        """Corrige el género de la canción que suena y lo recuerda."""
+        if not self.header_song:
+            self.song_genre.set("")
+            self.notify(self.tr("genre_no_song"))
+            return
+        songs = self.genre_data["songs"]
+        if self.song_genre.get():
+            songs[self.header_song] = self.song_genre.get()
+        else:
+            songs.pop(self.header_song, None)
+        self.save_genres()
+
+    def open_genre_window(self):
+        if self.genre_window and self.genre_window.alive():
+            self.genre_window.win.lift()
+            return
+        self.genre_window = effects_window.GenreWindow(
+            self, THEMES[self.theme])
+
+    def open_effects_window(self):
+        if self.effects_window and self.effects_window.alive():
+            self.effects_window.win.lift()
+            return
+        self.effects_window = effects_window.EffectsWindow(
+            self, THEMES[self.theme])
+
+    def set_var_pool(self, keys):
+        self.var_pool = list(keys)
+        self.send("varpool " + ",".join(self.var_pool))
+        self.save()
+
+    def set_variations(self, _=None):
+        sens, longest = self.variation_values()
+        self.var_max_text.set(f"{longest} s")
+        self.send(f"variations {int(self.variations.get())} {sens} {longest}")
+        self.save()
+
+    def confirm_flashes(self):
+        return messagebox.askyesno(self.tr("var_title"),
+                                   self.tr("var_warning"), icon="warning")
+
+    def toggle_variations(self):
+        if self.variations.get() and not self.confirm_flashes():
+            self.variations.set(False)
+        self.set_variations()
+
+    def test_variation(self):
+        if not self.proc:
+            self.notify(self.tr("var_test_stopped"))
+        elif self.variations.get() or self.confirm_flashes():
+            self.send("vartest")
 
     def build_groups(self, tab):
         top = ttk.Frame(tab)
@@ -1357,6 +1596,9 @@ class App:
                                 variable=var,
                                 command=self.edit_group).grid(
                     row=i // 6, column=i % 6, sticky="w", padx=4, pady=1)
+        ttk.Button(tab, text=self.tr("genre_fx_button"),
+                   command=self.open_genre_window).grid(
+                       row=3, column=0, sticky="w", pady=(10, 0))
 
     def build_favorites(self, tab):
         tab.columnconfigure(0, weight=1)
@@ -1515,8 +1757,31 @@ class App:
         dev_chk = ttk.Checkbutton(
             app_box, text=self.tr("chk_dev_mode"), variable=self.dev_var,
             command=self.set_dev_from_check)
-        dev_chk.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        dev_chk.grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
         self.tip(dev_chk, "help_dev_mode", icon=True)
+
+        lbl_view = ttk.Label(app_box, text=self.tr("lbl_led_view"))
+        lbl_view.grid(row=3, column=0, sticky="w", pady=2)
+        self.tip(lbl_view, "help_led_view", icon=True)
+        views = {self.tr(f"view_{v}"): v for v in ("smooth", "eco", "off")}
+        chosen = tk.StringVar(value=self.tr(f"view_{self.led_view}"))
+        view_combo = ttk.Combobox(app_box, textvariable=chosen, width=22,
+                                  state="readonly", values=list(views))
+        view_combo.grid(row=3, column=1, sticky="w", padx=10, pady=2)
+
+        def choose_view(_):
+            self.led_view = views[chosen.get()]
+            if self.led_view == "off":
+                self.colors = None
+            self.draw()
+            self.save()
+
+        view_combo.bind("<<ComboboxSelected>>", choose_view)
+        anim_chk = ttk.Checkbutton(
+            app_box, text=self.tr("chk_animations"), variable=self.animations,
+            command=self.set_animations)
+        anim_chk.grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        self.tip(anim_chk, "help_animations", icon=True)
 
         # 2. Audio y sincronización
         aud_box = ttk.LabelFrame(s, text=self.tr("sec_audio"), padding=10)
@@ -1529,7 +1794,7 @@ class App:
         src_row = ttk.Frame(aud_box)
         src_row.grid(row=0, column=1, sticky="ew", padx=(10, 0), pady=3)
         self.audio_combo = ttk.Combobox(
-            src_row, textvariable=self.device, width=32,
+            src_row, textvariable=self.device, width=28,
             values=self.audio_devices_list, state="readonly")
         self.audio_combo.pack(side="left", fill="x", expand=True)
         btn_ref = ttk.Button(src_row, text=self.tr("btn_refresh"),
@@ -1563,6 +1828,42 @@ class App:
         sp_sl.grid(row=4, column=1, sticky="w", padx=(10, 0), pady=(4, 0))
         sp_sl.bind("<Return>", self.set_sleep)
         sp_sl.bind("<FocusOut>", self.set_sleep)
+
+        lbl = ttk.Label(aud_box, text=self.tr("lbl_palette"))
+        lbl.grid(row=5, column=0, sticky="w", pady=(6, 0))
+        self.tip(lbl, "help_palette", icon=True)
+        row = ttk.Frame(aud_box)
+        row.grid(row=5, column=1, sticky="w", padx=(10, 0), pady=(6, 0))
+        self.palette_var.set(self.tr(f"palette_{self.palette_key}"))
+        box = ttk.Combobox(
+            row, textvariable=self.palette_var, width=19, state="readonly",
+            values=[self.tr(f"palette_{k}") for k in PALETTE_KEYS])
+        box.pack(side="left")
+        box.bind("<<ComboboxSelected>>", self.change_palette)
+        self.swatches = tk.Canvas(row, width=84, height=20,
+                                  highlightthickness=0, cursor="hand2")
+        self.swatches.pack(side="left", padx=(6, 0))
+        self.swatches.bind("<Button-1>", self.pick_color)
+
+        lbl = ttk.Label(aud_box, text=self.tr("lbl_pause"))
+        lbl.grid(row=6, column=0, sticky="w", pady=(4, 0))
+        self.tip(lbl, "help_pause", icon=True)
+        self.pause_var.set(self.pause_label(self.pause_key))
+        box = ttk.Combobox(
+            aud_box, textvariable=self.pause_var, width=19, height=18,
+            state="readonly",
+            values=[self.pause_label(k) for k in self.pause_options()])
+        box.grid(row=6, column=1, sticky="w", padx=(10, 0), pady=(4, 0))
+        box.bind("<<ComboboxSelected>>", self.change_pause)
+
+        lbl_fd = ttk.Label(aud_box, text=self.tr("lbl_fade"))
+        lbl_fd.grid(row=7, column=0, sticky="w")
+        self.tip(lbl_fd, "help_fade", icon=True)
+        ttk.Scale(aud_box, from_=0, to=10, variable=self.fade,
+                  command=self.set_fade).grid(row=7, column=1, sticky="ew",
+                                              padx=10)
+        ttk.Label(aud_box, textvariable=self.fade_text, width=12,
+                  anchor="e").grid(row=7, column=2)
 
         # 3. Spotify Web API
         sp_box = ttk.LabelFrame(s, text=self.tr("sec_spotify"), padding=10)
@@ -1601,15 +1902,6 @@ class App:
         sys_box = ttk.LabelFrame(s, text=self.tr("sec_transitions"), padding=10)
         sys_box.grid(row=5, column=0, sticky="ew", pady=(0, 10))
         sys_box.columnconfigure(1, weight=1)
-
-        lbl_fd = ttk.Label(sys_box, text=self.tr("lbl_fade"))
-        lbl_fd.grid(row=0, column=0, sticky="w")
-        self.tip(lbl_fd, "help_fade", icon=True)
-        ttk.Scale(sys_box, from_=0, to=10, variable=self.fade,
-                  command=self.set_fade).grid(row=0, column=1, sticky="ew",
-                                              padx=10)
-        ttk.Label(sys_box, textvariable=self.fade_text, width=12,
-                  anchor="e").grid(row=0, column=2)
 
         lbl_cl = ttk.Label(sys_box, text=self.tr("lbl_on_close"))
         lbl_cl.grid(row=1, column=0, sticky="w", pady=(6, 2))
@@ -1656,26 +1948,92 @@ class App:
                                  command=self.apply_hotkeys)
         chk_hk.grid(row=0, column=0, columnspan=2, sticky="w")
         self.tip(chk_hk, "help_hotkeys", icon=True)
-        action_labels = {
-            "encender": "hotkey_toggle",
-            "efecto": "hotkey_effect",
-            "perfil": "hotkey_profile",
-            "favorito": "hotkey_favorite",
-        }
+        self.hotkey_buttons, self.capturing = {}, None
         for row, action in enumerate(atajos.DEFAULTS, 1):
-            ttk.Label(hk_box, text=self.tr(action_labels[action])).grid(
+            ttk.Label(hk_box, text=self.tr(HOTKEY_LABELS[action])).grid(
                 row=row, column=0, sticky="w")
-            entry = ttk.Entry(hk_box, textvariable=self.hotkey_vars[action],
-                              width=22)
-            entry.grid(row=row, column=1, sticky="w", padx=10, pady=2)
-            entry.bind("<Return>", self.apply_hotkeys)
-        ttk.Button(hk_box, text=self.tr("btn_apply_hotkeys"),
-                   command=self.apply_hotkeys).grid(row=5, column=1,
-                                                    sticky="w", padx=10,
-                                                    pady=(6, 0))
+            button = ttk.Button(
+                hk_box, width=24,
+                text=atajos.display(self.hotkey_vars[action].get(), self.lang)
+                or self.tr("hotkey_none"),
+                command=lambda a=action: self.capture_hotkey(a))
+            button.grid(row=row, column=1, sticky="w", padx=10, pady=2)
+            self.hotkey_buttons[action] = button
+            ttk.Button(hk_box, text=self.tr("btn_reset_hotkey"),
+                       command=lambda a=action: self.set_hotkey(
+                           a, atajos.DEFAULTS[a])).grid(
+                               row=row, column=2, sticky="w", pady=2)
         ttk.Label(hk_box, textvariable=self.hotkey_text,
                   style="Muted.TLabel", wraplength=W - 80).grid(
-                      row=6, column=0, columnspan=2, sticky="w", pady=(4, 0))
+                      row=6, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+    def capture_hotkey(self, action):
+        """El botón espera la combinación que se presione."""
+        if self.capturing:
+            self.end_capture()
+        self.capturing, held = action, set()
+        if self.hotkeys:        # para que el atajo actual no se dispare
+            self.hotkeys.close()
+            self.hotkeys = None
+        button = self.hotkey_buttons[action]
+        button.config(text=self.tr("hotkey_press"))
+        button.focus_set()
+        self.hotkey_text.set(self.tr("hotkey_capture_help"))
+
+        def press(event):
+            name = atajos.HELD.get(event.keysym.lower())
+            if name:
+                held.add(name)
+                return "break"
+            if event.keysym == "Escape":
+                self.end_capture()
+                return "break"
+            key = atajos.token(event.keysym, event.keycode,
+                               sys.platform == "win32")
+            if key is None or not held & {"Ctrl", "Alt", "Win"}:
+                self.hotkey_text.set(self.tr("hotkey_need_modifier"))
+                return "break"
+            self.set_hotkey(action, atajos.combine(held, key))
+            return "break"
+
+        button.bind("<KeyPress>", press)
+        button.bind("<KeyRelease>", lambda e: held.discard(
+            atajos.HELD.get(e.keysym.lower())))
+        button.bind("<FocusOut>", lambda _: self.end_capture())
+
+    def end_capture(self):
+        action, self.capturing = self.capturing, None
+        if not action:
+            return
+        button = self.hotkey_buttons[action]
+        try:
+            for event in ("<KeyPress>", "<KeyRelease>", "<FocusOut>"):
+                button.unbind(event)
+            button.config(text=atajos.display(
+                self.hotkey_vars[action].get(), self.lang)
+                or self.tr("hotkey_none"))
+        except tk.TclError:
+            return
+        self.start_hotkeys()
+
+    def set_hotkey(self, action, text):
+        new = atajos.parse(text)
+        for other, var in self.hotkey_vars.items():
+            try:
+                taken = other != action and atajos.parse(var.get()) == new
+            except ValueError:
+                continue
+            if taken:
+                self.hotkey_text.set(self.tr(
+                    "hotkey_taken",
+                    action=self.tr(HOTKEY_LABELS[other]).rstrip(":")))
+                return
+        self.hotkey_vars[action].set(text)
+        if self.capturing:
+            self.end_capture()
+        self.hotkey_buttons[action].config(
+            text=atajos.display(text, self.lang))
+        self.apply_hotkeys()
 
     # ---------------------------------------------------------- Panel Desarrollador
     def build_dev_panel(self, parent):
@@ -1793,10 +2151,47 @@ class App:
 
     def _apply_dev_visibility(self):
         if self.dev_mode:
-            self.dev_panel.grid(row=0, column=1, sticky="ns", padx=(14, 0))
-            self.render_dev_panel(self.dev_last)
+            self.show_dev_window()
         else:
-            self.dev_panel.grid_remove()
+            self.dev_window.withdraw()
+
+    def create_dev_window(self, hidden=False):
+        """Ventana del modo desarrollador. Oculta solo guarda los controles
+        (el resto de la app los usa); para mostrarla se crea una nueva."""
+        if self.dev_window:
+            self.dev_window.destroy()
+        win = self.dev_window = tk.Toplevel(self.root)
+        if hidden:
+            win.withdraw()
+        win.transient(self.root)    # sin entrada propia en la barra de tareas
+        win.title(self.tr("dev_title"))
+        win.configure(background=THEMES[self.theme]["bg"])
+        win.protocol("WM_DELETE_WINDOW", self.close_dev_window)
+        self.dev_panel = ttk.Frame(win, padding=10)
+        self.dev_panel.pack(fill="both", expand=True)
+        self.dev_vars = {}
+        self._spec_items, self._spec_vals_cache = [], []
+        self._beat_items, self._beat_state_cache = [], None
+        self._pal_items, self._pal_cache = [], None
+        self._dev_outputs_cache, self._dev_has_data = None, False
+        self.build_dev_panel(self.dev_panel)
+
+    def show_dev_window(self):
+        if not self.dev_mode or self.dev_window.state() == "normal":
+            return
+        try:
+            self.create_dev_window()
+            window_place.center(self.dev_window, self.root)
+            self.style_dev_widgets(THEMES[self.theme])
+            self.append_dev_events([])      # el registro que ya había
+            self.render_dev_panel(self.dev_last)
+        except tk.TclError:
+            with open(LOG, "a", encoding="utf-8") as f:
+                traceback.print_exc(file=f)
+
+    def close_dev_window(self):
+        self.dev_var.set(False)
+        self.set_dev_from_check()
 
     def render_dev_panel(self, dev):
         if not self.dev_mode or not hasattr(self, "dev_vars"):
@@ -2079,10 +2474,20 @@ class App:
             self.openrgb_mode.get())
         self.save()
 
+    def style_dev_widgets(self, c):
+        self.spec_canvas.configure(background=c["card"])
+        self.beat_canvas.configure(background=c["card"])
+        self.palette_canvas.configure(background=c["card"])
+        for tw in (self.dev_outputs_text, self.dev_log_text):
+            tw.configure(background=c["card"], foreground=c["fg"],
+                         highlightbackground=c["border"],
+                         highlightcolor=c["accent"])
+
     def apply_theme(self):
         c = THEMES[self.theme]
         style = ttk.Style(self.root)
         style.theme_use("clam")
+        self.switches.set_layout()
         font_main = ("Segoe UI", 9)
         style.configure(".", background=c["bg"], foreground=c["fg"],
                         fieldbackground=c["card"], bordercolor=c["border"],
@@ -2117,6 +2522,10 @@ class App:
         style.map("Treeview", background=[("selected", c["accent"])],
                   foreground=[("selected", "#ffffff")])
         style.configure("Info.TButton", padding=(10, 2))
+        style.configure("Fold.TButton", padding=(6, 0))
+        style.configure("Folded.TLabelframe", borderwidth=0, relief="flat",
+                        bordercolor=c["bg"], lightcolor=c["bg"],
+                        darkcolor=c["bg"])
         style.configure("TNotebook.Tab", background=c["empty"], padding=(16, 5))
         style.map("TNotebook.Tab", background=[("selected", c["bg"])])
         style.configure("TScale", background=c["accent"])
@@ -2146,14 +2555,9 @@ class App:
         self.lights_scroll.configure(background=c["bg"])
         self.devices_scroll.configure(background=c["bg"])
         self.scroll_canvas.configure(background=c["bg"])
-        self.spec_canvas.configure(background=c["card"])
-        self.beat_canvas.configure(background=c["card"])
-        self.palette_canvas.configure(background=c["card"])
-        for tw in (self.dev_outputs_text, self.dev_log_text):
-            tw.configure(background=c["card"], foreground=c["fg"],
-                         highlightbackground=c["border"],
-                         highlightcolor=c["accent"])
+        self.style_dev_widgets(c)
         self.header.set_theme(c, TINT[self.theme])
+        self.header.animate = self.animations.get()
         self.draw_swatches()
         self.tint_card(animate=False)
         self.title_bar(self.theme == "oscuro")
@@ -2163,12 +2567,117 @@ class App:
         self.render_dev_panel(self.dev_last)
 
     def update_running_badge(self):
-        if self.proc:
-            self.badge_text.set(f"● {self.tr('status_running')}")
-            self.badge_label.config(style="BadgeOn.TLabel")
+        """El estado va en el nombre de la ventana y en el icono."""
+        running = bool(self.proc)
+        state = self.tr("status_running" if running else "status_stopped")
+        self.root.title(f"{self.tr('app_title')} — {state}")
+        changed, self.shown_running = running != self.shown_running, running
+        if changed:
+            self.show_state_icon(running)
+            self.animate_state(running)
+
+    def show_state_icon(self, running):
+        """Punto verde en la esquina mientras las luces están activas."""
+        try:
+            from PIL import ImageTk
+            self.icons = [ImageTk.PhotoImage(im) for im in
+                          acceso_directo.icon_images((256, 48, 32, 16),
+                                                     running)]
+            self.root.iconphoto(False, *self.icons)
+            self.set_taskbar_mark()
+            if sys.platform == "win32":
+                name = "luces-activo.ico" if running else "luces.ico"
+                icon = os.path.join(rutas.DATOS, name)
+                acceso_directo.save_ico(icon, running)
+                self.root.iconbitmap(icon)
+            if self.tray:
+                self.tray.icon = acceso_directo.icon_image(64, running)
+        except Exception as e:
+            _log.write(f"Icono de estado: {e}\n")
+
+    def set_taskbar_mark(self, *_):
+        """Punto verde en la barra de tareas (solo Windows)."""
+        if sys.platform != "win32":
+            return
+        try:
+            mark = None
+            if self.proc:
+                mark = os.path.join(rutas.DATOS, "luces-marca.ico")
+                acceso_directo.save_mark(mark)
+            taskbar.set_overlay(
+                self.root.winfo_id(), mark,
+                self.tr("status_running") if mark else "")
+        except Exception as e:
+            _log.write(f"Marca en la barra de tareas: {e}\n")
+
+    def window_shown(self, event):
+        # al volver de la bandeja el botón es nuevo y pierde la marca
+        if event.widget is self.root and self.proc:
+            self.root.after(600, self.set_taskbar_mark)
+
+    def animate_state(self, running):
+        c = THEMES[self.theme]
+        style = ttk.Style()
+
+        def apply(t):
+            style.configure("Accent.TButton", background=song_header_mix(
+                c["ok"] if running else c["muted"], c["accent"], t))
+
+        self.animator.run("state", apply)
+
+    def open_genre_list(self, _=None):
+        cv = self.header.canvas
+        options = [(key, nombres.genre(self.lang, key) if key
+                    else self.tr("genre_automatic"))
+                   for key in ["", *efectos.GENRE_KEYS]
+                   if key != efectos.NO_GENRE]
+
+        def pick(value):
+            self.song_genre.set(value)
+            self.set_song_genre()
+
+        box = cv.bbox(self.header.link)
+        popup.choice_list(
+            cv, THEMES[self.theme], options, self.song_genre.get(), pick,
+            cv.winfo_rootx() + box[2] + 60, cv.winfo_rooty() + box[3] + 4)
+
+    def open_volume(self):
+        level = volume.get()
+        if level is None:
+            self.notify(self.tr("volume_unavailable"))
+            return
+        cv = self.header.canvas
+        popup.volume_slider(
+            cv, THEMES[self.theme], level,
+            volume.put,
+            cv.winfo_rootx() + cv.winfo_width() - 6, cv.winfo_rooty() + 42)
+
+    def player_action(self, name):
+        if name == "volume":
+            self.open_volume()
+            return
+        if name == "effect":
+            self.send("next")
+        elif name == "colors":
+            self.send("colors")
+        elif name == "favorite":
+            self.toggle_favorite()
         else:
-            self.badge_text.set(f"○ {self.tr('status_stopped')}")
-            self.badge_label.config(style="BadgeOff.TLabel")
+            self.playback(name)
+
+    def is_favorite(self):
+        now = self.current
+        return bool(self.proc and now and now.get("song") in self.favorites)
+
+    def toggle_favorite(self):
+        """Estrella: guarda, o quita sin cambiar los efectos que se ven."""
+        if not self.is_favorite():
+            self.add_favorite()
+            return
+        key = self.current["song"]
+        title = self.favorites.pop(key)["title"]
+        self.favorites_changed()
+        self.notify(self.tr("status_fav_removed", title=title))
 
     def comboboxes(self, widget):
         for child in widget.winfo_children():
@@ -2190,11 +2699,22 @@ class App:
             pass
 
     # ---------------------------------------------------------- información
+    def info_label(self):
+        return "ⓘ Info ●" if self.new_version else "ⓘ Info"
+
+    def check_updates(self):
+        """Una sola consulta al abrir, sin frenar la ventana."""
+        def work():
+            self.new_version = updates.newer_version(rutas.VERSION)
+
+        threading.Thread(target=work, daemon=True).start()
+
     def show_info(self):
         if self.info_window and self.info_window.winfo_exists():
             self.info_window.lift()
             return
         win = self.info_window = tk.Toplevel(self.root)
+        window_place.center(win, self.root)
         win.title("Info")
         win.configure(background=THEMES[self.theme]["bg"])
         win.resizable(False, False)
@@ -2203,6 +2723,11 @@ class App:
         frame.pack()
         ttk.Label(frame, text="SleeveSync",
                   font=("Segoe UI", 16, "bold")).pack(anchor="w")
+        if self.new_version:
+            ttk.Label(frame, text=self.tr("info_new_version",
+                                          version=self.new_version),
+                      font=("Segoe UI", 10, "bold"),
+                      wraplength=340).pack(anchor="w", pady=(6, 0))
         for text in (self.tr("info_version", version=rutas.VERSION),
                      self.tr("info_about"),
                      self.tr("info_author"),
@@ -2212,6 +2737,7 @@ class App:
                       justify="left").pack(anchor="w", pady=(6, 0))
         for key, path in (("info_releases", "/releases/latest"),
                           ("info_github", ""),
+                          ("info_wiki", "/wiki"),
                           ("info_issues", "/issues")):
             ttk.Button(frame, text=self.tr(key),
                        command=lambda p=path: webbrowser.open(rutas.REPO + p)
@@ -2267,6 +2793,7 @@ class App:
         c = THEMES[self.theme]
 
         win = tk.Toplevel(self.root)
+        window_place.center(win, self.root)
         win.title(self.tr("wled_dialog_edit" if existing else "wled_dialog_add"))
         win.configure(background=c["bg"])
         win.resizable(False, False)
@@ -2470,6 +2997,7 @@ class App:
         existing_hosts = {d["host"].strip().lower() for d in self.wled_devices if d["host"]}
         c = THEMES[self.theme]
         win = tk.Toplevel(self.root)
+        window_place.center(win, self.root)
         win.title(self.tr("wled_discover_title"))
         win.configure(background=c["bg"])
         win.transient(self.root)
@@ -2606,8 +3134,18 @@ class App:
             "palette": self.palette_key,
             "custom_colors": self.custom_colors,
             "speed": self.speed.get(),
+            "speed_rhythm": self.speed_rhythm.get(),
+            "speed_slow": self.speed_slow.get(),
+            "speed_fast": self.speed_fast.get(),
             "smoothing": self.smooth.get(),
             "use_spotify": self.use_spotify.get(),
+            "animations": self.animations.get(),
+            "folded": sorted(self.folded),
+            "led_view": self.led_view,
+            "variations": self.variations.get(),
+            "variation_effects": self.var_pool,
+            "variation_sensitivity": int(float(self.var_sens.get())),
+            "variation_max": self.variation_values()[1],
             "windows_media": self.media.get(),
             "sleep_minutes": self.sleep_minutes(),
             "hotkeys_on": self.hotkeys_on.get(),
@@ -2696,6 +3234,7 @@ class App:
                 "OpenRGB", self.tr("openrgb_not_found", log=LOG))
             return
         win = tk.Toplevel(self.root)
+        window_place.center(win, self.root)
         win.title(self.tr("openrgb_dialog_title"))
         win.configure(background=THEMES[self.theme]["bg"])
         win.transient(self.root)
@@ -2743,15 +3282,41 @@ class App:
         self.send(f"volrange {self.vol_off.get():.1f} "
                   f"{self.vol_min.get() / 100:.2f}")
 
+    def show_rhythm_box(self):
+        self.speed_slow_text.set(f"{self.speed_slow.get():.0f}%")
+        self.speed_fast_text.set(f"{self.speed_fast.get():.0f}%")
+        if self.speed_rhythm.get():
+            self.rhythm_box.grid()
+        else:
+            self.rhythm_box.grid_remove()
+
+    def send_speed_rhythm(self, _=None):
+        self.show_rhythm_box()
+        self.send(f"speedrhythm {int(self.speed_rhythm.get())} "
+                  f"{self.speed_slow.get() / 100:.2f} "
+                  f"{self.speed_fast.get() / 100:.2f}")
+
+    def set_speed_rhythm(self):
+        self.send_speed_rhythm()
+        self.save()
+
     def set_volume_bright(self):
         self.show_volume_box()
         self.send(f"volbright {int(self.volume_bright.get())}")
         self.save()
 
-    def playback(self, action):
+    def media_app(self):
+        """La aplicación elegida como fuente de audio, o None."""
         device = self.device.get()
-        app = (device[len(luces.APP_PREFIX):]
-               if device.startswith(luces.APP_PREFIX) else None)
+        return (device[len(luces.APP_PREFIX):]
+                if device.startswith(luces.APP_PREFIX) else None)
+
+    def player_visible(self):
+        self.timeline.app = self.media_app()
+        return self.root.state() not in ("withdrawn", "iconic")
+
+    def playback(self, action):
+        app = self.media_app()
         threading.Thread(
             target=lambda: self.events.put(
                 ("notice", controles.control(action, app))),
@@ -2815,6 +3380,9 @@ class App:
             "volume_off": self.vol_off.get(),
             "volume_min": self.vol_min.get(),
             "speed": self.speed.get(),
+            "speed_rhythm": self.speed_rhythm.get(),
+            "speed_slow": self.speed_slow.get(),
+            "speed_fast": self.speed_fast.get(),
             "smoothing": self.smooth.get(),
             "palette": self.palette_key,
             "custom_colors": self.custom_colors,
@@ -2950,6 +3518,10 @@ class App:
         self.smooth.set(data.get("smoothing", 0))
         self.set_speed()
         self.set_smooth()
+        self.speed_rhythm.set(bool(data.get("speed_rhythm", False)))
+        self.speed_slow.set(data.get("speed_slow", 70))
+        self.speed_fast.set(data.get("speed_fast", 140))
+        self.set_speed_rhythm()
         if data.get("palette") in PALETTE_KEYS:
             colors = data.get("custom_colors")
             if colors and ambiente.parse_palette(",".join(colors)) is not None:
@@ -2990,6 +3562,7 @@ class App:
     def ask_close(self):
         c = THEMES[self.theme]
         win = tk.Toplevel(self.root)
+        window_place.center(win, self.root)
         win.title(self.tr("dlg_close"))
         win.configure(background=c["bg"])
         win.resizable(False, False)
@@ -3017,6 +3590,11 @@ class App:
             self.on_close.set(self.close_label(self.on_close_key))
             self.save()
         return choice.get() or None
+
+    def ensure_tray(self):
+        """El icono de la bandeja está desde que se abre el programa."""
+        if not self.tray:
+            self.start_tray()
 
     def minimize(self):
         self.save()
@@ -3061,7 +3639,7 @@ class App:
                 item(lambda _: self.tray_labels["quit"],
                      lambda: ask(("quit", None))))
             self.update_tray()
-            self.tray = pystray.Icon("luces", acceso_directo.icon_image(),
+            self.tray = pystray.Icon("luces", acceso_directo.icon_image(64, bool(self.proc)),
                                      self.tr("app_title"), menu)
             self.tray.run_detached()
         except Exception as e:
@@ -3145,7 +3723,10 @@ class App:
             elif action == "hotkey":
                 self.hotkey(value)
             elif action == "hotkey_problem":
-                self.hotkey_text.set(self.tr("hotkey_conflict", names=value))
+                self.hotkey_text.set(self.tr(
+                    "hotkey_conflict", names=", ".join(
+                        self.tr(HOTKEY_LABELS[a]).rstrip(":")
+                        for a in value)))
             elif action == "installed":
                 self.installed(*value)
             elif action == "notice":
@@ -3172,6 +3753,10 @@ class App:
                           for name, g in data.items()}
                 if saved.get("effects_version", 1) < 2:
                     groups = efectos.upgrade_groups(groups)
+                old = ["estrobo_color", "relampago", "explosion", "estrobo",
+                       "camaras", "choque", "martillo"]
+                if sorted(groups.get("Drops", {}).get("effects", [])) == sorted(old):
+                    del groups["Drops"]
                 return groups
         except (KeyError, TypeError):
             pass
@@ -3500,10 +4085,13 @@ class App:
         for var, key in ((self.brightness, "brightness"), (self.gain, "gain"),
                          (self.vol_off, "volume_off"),
                          (self.vol_min, "volume_min"), (self.speed, "speed"),
+                         (self.speed_slow, "speed_slow"),
+                         (self.speed_fast, "speed_fast"),
                          (self.smooth, "smoothing")):
             if isinstance(setup.get(key), (int, float)):
                 var.set(setup[key])
         self.volume_bright.set(bool(setup.get("volume_brightness", False)))
+        self.speed_rhythm.set(bool(setup.get("speed_rhythm", False)))
         if setup.get("palette") in PALETTE_KEYS:
             self.palette_key = setup["palette"]
         self.profile.set("")
@@ -3685,7 +4273,7 @@ class App:
             self.hotkeys = atajos.Hotkeys(
                 {a: v.get() for a, v in self.hotkey_vars.items()},
                 lambda action: self.events.put(("hotkey", action)),
-                lambda text: self.events.put(("hotkey_problem", text)))
+                lambda failed: self.events.put(("hotkey_problem", failed)))
         except ValueError as e:
             self.hotkey_text.set(str(e))
             return
@@ -3765,8 +4353,10 @@ class App:
         elif 58 + VU <= event.y <= 134 + VU:
             self.segments.append(segment(led, led))
             self.selected, mode = len(self.segments) - 1, "new"
-        else:
+        else:                   # clic fuera de los segmentos: cerrar
+            self.close_segment_box()
             return
+        self.open_segment_box()
         s = self.segments[self.selected]
         self.drag = (mode, led, s["a"], s["b"])
         self.show_selected()
@@ -4001,6 +4591,7 @@ class App:
             self._led_colors_cache = []
             self._seg_fx_items = []
             self._seg_fx_cache = []
+            self._var_lines = []
             empty_col = c["empty"]
 
             # 1. Vista en vivo de TODOS los LEDs (creados una sola vez por layout)
@@ -4067,6 +4658,11 @@ class App:
                         x1, top, x2, bottom,
                         fill=SOURCE_COLORS[s["source"]] if enabled else "#666b75",
                         outline=c["fg"], width=3 if chosen else 0)
+                    # línea amarilla: este segmento tiene una variación
+                    line = canvas.create_line(
+                        x1, bottom + 5, x2, bottom + 5, width=2,
+                        fill=VAR_LINE[self.theme], state="hidden")
+                    self._var_lines.append((line, i))
                     room = int((x2 - x1) / 6.5)
                     if room >= 4:
                         txt = self._segment_text(i, s, room)
@@ -4094,6 +4690,10 @@ class App:
 
         # Actualizar texto de segmentos solo si cambió el efecto activo
         if not mirror:
+            for line, i in self._var_lines:
+                canvas.itemconfigure(
+                    line, state="normal" if i in self.var_segments
+                    else "hidden")
             fx_cache = self._seg_fx_cache
             for pos_i, (tid, i, s, room) in enumerate(self._seg_fx_items):
                 txt = self._segment_text(i, s, room)
@@ -4105,6 +4705,14 @@ class App:
             self.update_seg_summary()
 
     # ---------------------------------------------------------- control proceso
+    def set_engine_visible(self, visible):
+        """Con la ventana escondida el motor avisa mucho menos seguido."""
+        running = self.proc is not None and self.proc.poll() is None
+        state = (self.proc.pid if running else None, visible)
+        if running and state != self.engine_visible:
+            self.send(f"visible {int(visible)}")
+        self.engine_visible = state
+
     def send(self, command):
         if self.proc and self.proc.poll() is None:
             try:
@@ -4155,7 +4763,14 @@ class App:
             f"--suavizado={self.smooth.get() / 100}",
             f"--vol-apagado={self.vol_off.get()}",
             f"--vol-minimo={self.vol_min.get() / 100}",
+            f"--vel-lenta={self.speed_slow.get() / 100}",
+            f"--vel-rapida={self.speed_fast.get() / 100}",
+            f"--var-sens={self.variation_values()[0]}",
+            f"--var-max={self.variation_values()[1]}",
+            "--var-efectos=" + ",".join(self.var_pool),
         )
+        if self.variations.get():
+            cmd.append("--variaciones")
         if self.dev_mode:
             cmd.append("--dev")
         if not self.media.get():
@@ -4166,6 +4781,8 @@ class App:
             cmd += [f"--openrgb={address}",
                     f"--openrgb-modo={self.openrgb_mode_key}",
                     f"--openrgb-excluir={json.dumps(self.openrgb_excluded)}"]
+        if self.speed_rhythm.get():
+            cmd.append("--vel-ritmo")
         if self.volume_bright.get():
             cmd.append("--brillo-por-volumen")
         if not self.use_spotify.get():
@@ -4211,7 +4828,7 @@ class App:
                 pass
 
     def show_cover(self, text):
-        self.cover_image = None
+        self.cover_image = picture = None
         self.cover_last_b64 = text or ""
         if text:
             try:
@@ -4219,9 +4836,10 @@ class App:
                 image = Image.open(io.BytesIO(base64.b64decode(text)))
                 image.thumbnail((56, 56))
                 self.cover_image = ImageTk.PhotoImage(image)
+                picture = image.convert("RGB")
             except Exception as e:
                 _log.write(f"Portada: {e}\n")
-        self.header.set_image(self.cover_image)
+        self.header.set_image(self.cover_image, picture)
 
     def kill(self, proc):
         if proc.poll() is None:
@@ -4231,6 +4849,8 @@ class App:
         """Actualiza la tarjeta de Reproducción Actual con info limpia."""
         f = f if f is not None else self.current
         self.tint_card()
+        self.header.set_link(self.tr("genre_edit")
+                             if self.proc and f and f.get("song") else "")
         if not self.proc or not f:
             self.header.set_text(
                 self.tr("status_no_song_playing"),
@@ -4246,22 +4866,15 @@ class App:
             return
 
         title = f.get("title") or self.tr("status_no_song_playing")
-        if f.get("favorite"):
-            title = f"★ {title}"
-        meta = [f"{f['bpm']:.0f} BPM"]
-        genre = f.get("genre") or self.tr("status_no_genre")
+        meta = []
         if f.get("title"):
-            meta.append(genre)
-        if f.get("colors"):
-            meta.append(self.tr("status_palette",
-                                current=f["colors"] + 1,
-                                total=efectos.COLOR_VARIANTS))
-        if f.get("resting"):
-            meta.append(self.tr("status_resting"))
-        elif f.get("asleep"):
-            meta.append(self.tr("status_asleep"))
-        if time.monotonic() < self.notice[1]:
-            meta.insert(0, self.notice[0])
+            # llega como "Artista - Canción"
+            artist, found, track = title.partition(" - ")
+            if found:
+                title = track
+                meta.append(artist if len(artist) <= 40
+                            else artist[:39].rstrip(" ,") + "…")
+            meta.append(f.get("genre") or self.tr("status_no_genre"))
         self.header.set_text(title, "  ·  ".join(meta))
 
         conns = []
@@ -4269,12 +4882,22 @@ class App:
                        if d["enabled"] and d["host"])
         conns.append(self.tr("status_conn_wled", count=active_w)
                      if active_w else self.tr("status_conn_wled_preview"))
+        conns.append(f"{f['bpm']:.0f} BPM")
         if f.get("spotify"):
             sp = idiomas.translate_backend_status(self.lang, f["spotify"])
             conns.append(f"Spotify: {sp}")
         if f.get("openrgb"):
             og = idiomas.translate_backend_status(self.lang, f["openrgb"])
             conns.append(f"OpenRGB: {og}")
+        if f.get("colors"):
+            conns.append(self.tr("status_palette", current=f["colors"] + 1,
+                                 total=efectos.COLOR_VARIANTS))
+        if f.get("resting"):
+            conns.append(self.tr("status_resting"))
+        elif f.get("asleep"):
+            conns.append(self.tr("status_asleep"))
+        if time.monotonic() < self.notice[1]:
+            conns.insert(0, self.notice[0])
         self.conn_text.set("  |  ".join(conns))
 
     def lights_tab_open(self):
@@ -4286,12 +4909,23 @@ class App:
     def refresh(self):
         if not self.handle_events():
             return
+        if self.new_version != self.shown_version:
+            self.shown_version = self.new_version
+            self.info_button.config(text=self.info_label())
         try:
             visible = self.root.state() not in ("withdrawn", "iconic")
         except tk.TclError:
             visible = True
+        self.set_engine_visible(visible)
         if self.proc and self.proc.poll() is None:
             f, self.latest = self.latest, None
+            if f and f.get("song") != self.header_song:
+                # antes de poner la portada, para que la anterior salga primero
+                if visible and self.header_song is not None:
+                    self.header.slide()
+                self.header_song = f.get("song")
+                self.song_genre.set(
+                    self.genre_data["songs"].get(self.header_song, ""))
             if self.cover_data is not None:
                 text, self.cover_data = self.cover_data, None
                 self.show_cover(text)
@@ -4304,8 +4938,15 @@ class App:
                 self.colors = (bytes.fromhex(shown["rgb"])
                                if shown and "rgb" in shown else None)
                 self.effects = shown.get("effects", []) if shown else []
+                self.show_variation(f.get("variation"))
+                if self.led_view == "off":
+                    self.colors = None
                 if visible:
-                    if self.lights_tab_open():
+                    now = time.monotonic()
+                    wait = {"smooth": 0.0, "eco": 0.12, "off": 0.25}
+                    if (self.lights_tab_open()
+                            and now - self.last_draw >= wait[self.led_view]):
+                        self.last_draw = now
                         self.draw()
                         self.update_meter(f)
                     self.update_header_summary(f)
@@ -4326,6 +4967,7 @@ class App:
     def finished(self):
         code, self.proc = self.proc.returncode, None
         self.current = None
+        self.header_song = None
         self.dev_last = None
         self.cover_data = None
         self.show_cover("")
@@ -4336,6 +4978,7 @@ class App:
         self.audio_combo.config(state="readonly")
         self.devices_button.config(state="normal")
         self.colors, self.effects = None, []
+        self.show_variation(None)
         self.draw()
         self.update_meter(None)
         self.render_dev_panel(None)

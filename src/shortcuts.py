@@ -9,7 +9,7 @@ FOLDER = rutas.CARPETA
 NAME = "SleeveSync"
 
 
-def icon_image(size=64):
+def icon_image(size=64, running=False):
     """Icono dibujado: tres barras de ecualizador."""
     from PIL import Image, ImageDraw
     img = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
@@ -18,20 +18,32 @@ def icon_image(size=64):
     for x, top, color in ((48, 112, "#e0529c"), (104, 48, "#7c5cff"),
                           (160, 84, "#2b8fd9")):
         draw.rounded_rectangle((x, top, x + 48, 208), 20, fill=color)
+    if running:     # punto verde arriba a la derecha, como la marca de Windows
+        draw.ellipse((148, 0, 255, 107), fill="#16181d")
+        draw.ellipse((162, 3, 252, 93), fill="#35d07f")
     return img if size == 256 else img.resize((size, size), Image.LANCZOS)
 
 
-def icon_images(sizes=(256, 48, 32, 16)):
+def icon_images(sizes=(256, 48, 32, 16), running=False):
     """Genera varios tamaños desde una sola imagen base (arranque más rápido)."""
     from PIL import Image
-    base = icon_image(256)
+    base = icon_image(256, running)
     return [base if s == 256 else base.resize((s, s), Image.LANCZOS)
             for s in sizes]
 
 
-def save_ico(path):
+def save_mark(path):
+    """Punto verde solo, para superponer en la barra de tareas."""
+    from PIL import Image, ImageDraw
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    ImageDraw.Draw(img).ellipse((6, 6, 58, 58), fill="#35d07f",
+                                outline="#0d3b25", width=4)
+    img.save(path, bitmap_format="bmp", sizes=[(16, 16), (32, 32)])
+
+
+def save_ico(path, running=False):
     """En formato BMP: la ventana de Windows no siempre lee iconos PNG."""
-    icon_image(256).save(
+    icon_image(256, running).save(
         path, bitmap_format="bmp",
         sizes=[(s, s) for s in (16, 24, 32, 48, 64, 256)])
 

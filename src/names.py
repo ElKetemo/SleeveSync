@@ -62,6 +62,65 @@ EFFECTS = {
     "zigzag": "Zigzag",
     "apagado": "Off",
 }
+EFFECTS_ES = {
+    "alternado": "Alternado",
+    "ambiente": "Ambiente",
+    "arcoiris": "Arcoíris",
+    "atardecer": "Atardecer",
+    "aurora": "Aurora",
+    "barrido": "Barrido",
+    "bloques": "Bloques",
+    "caleidoscopio": "Caleidoscopio",
+    "camaras": "Cámaras",
+    "carrera": "Carrera",
+    "chispas": "Chispas",
+    "choque": "Choque",
+    "cometas": "Cometas",
+    "confeti": "Confeti",
+    "degradado": "Degradado",
+    "diana": "Diana",
+    "ecualizador": "Ecualizador",
+    "espectro": "Espectro",
+    "estrellas": "Estrellas",
+    "estrobo": "Estrobo",
+    "estrobo_color": "Estrobo de color",
+    "explosion": "Explosión",
+    "fuego": "Fuego",
+    "golpe": "Golpe",
+    "helice": "Hélice",
+    "latido": "Latido",
+    "lluvia": "Lluvia",
+    "luciernagas": "Luciérnagas",
+    "luz_fija": "Luz fija",
+    "marea": "Marea",
+    "martillo": "Martillo",
+    "meteoros": "Meteoros",
+    "mosaico": "Mosaico",
+    "nebulosa": "Nebulosa",
+    "ondas": "Ondas",
+    "orbitas": "Órbitas",
+    "persecucion": "Persecución",
+    "picos": "Picos",
+    "ping_pong": "Ping pong",
+    "plasma": "Plasma",
+    "pulso": "Pulso",
+    "rebote": "Rebote",
+    "relampago": "Relámpago",
+    "relleno": "Relleno",
+    "respiracion": "Respiración",
+    "rio": "Río",
+    "scanner": "Escáner",
+    "sectores": "Sectores",
+    "serpiente": "Serpiente",
+    "sirena": "Sirena",
+    "turbina": "Turbina",
+    "velas": "Velas",
+    "volcan": "Volcán",
+    "vumetro": "Vúmetro",
+    "vumetro_centro": "Vúmetro central",
+    "zigzag": "Zigzag",
+    "apagado": "Apagado",
+}
 GROUPS = {"Suaves": "Calm", "Golpes": "Beats", "Movimiento": "Motion",
           "Energía": "Energy", "Color": "Color", "Destellos": "Flashes"}
 GENRES = {"urbano": "Urban", "electronica": "Electronic", "latino": "Latin",
@@ -70,19 +129,26 @@ GENRES = {"urbano": "Urban", "electronica": "Electronic", "latino": "Latin",
 
 
 def effect(lang, key):
-    return EFFECTS.get(key, key) if lang == "en" else key
+    return (EFFECTS if lang == "en" else EFFECTS_ES).get(key, key)
 
 
 def effect_key(lang, label):
-    if lang == "en":
-        for key, name in EFFECTS.items():
-            if name == label:
-                return key
+    for key, name in (EFFECTS if lang == "en" else EFFECTS_ES).items():
+        if name == label:
+            return key
     return label
 
 
+GENRES.update({"metal": "Metal", "reggaeton": "Reggaeton", "cumbia": "Cumbia",
+               "jazz": "Jazz & blues", "clasica": "Classical",
+               "urbano": "Rap / Trap"})
+GENRES_ES = {"urbano": "rap / trap", "electronica": "electrónica",
+             "reggaeton": "reggaetón", "clasica": "clásica",
+             "jazz": "jazz y blues"}
+
+
 def genre(lang, key):
-    return GENRES.get(key, key) if lang == "en" else key
+    return (GENRES if lang == "en" else GENRES_ES).get(key, key)
 
 
 def group(lang, key, existing):
