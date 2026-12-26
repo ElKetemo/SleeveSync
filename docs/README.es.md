@@ -79,3 +79,7 @@ Algunos efectos tienen destellos rápidos (grupo *Destellos*, excluido de la sel
 ## Licencia
 
 [GPL-3.0](../LICENSE)
+
+## Aviso legal
+
+SleeveSync es un proyecto independiente. No está afiliado, avalado ni patrocinado por WLED, OpenRGB ni Spotify. Todos los nombres y marcas pertenecen a sus respectivos dueños.
