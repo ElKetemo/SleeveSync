@@ -21,6 +21,7 @@ SleeveSync listens to what your computer is playing, takes the colors from the s
 - Optional Spotify API support
 - English and Spanish interface
 
+## How it works
 ![How SleeveSync works](docs/SleeveSync-demo.gif)
 
 ## Download
