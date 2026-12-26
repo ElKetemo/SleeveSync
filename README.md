@@ -11,10 +11,14 @@ SleeveSync listens to what your computer is playing, takes the colors from the s
 ## Features
 
 - Effects that react to the beat in real time
-- Colors taken from the album art
+- Colors picked up instantly from the album art
+- Effects chosen by genre, changing with every song
+- Effect speed that can follow the rhythm of the song
+- Optional drop effects: special effects layered on top when the rhythm and volume rise, different for each song (may flash)
 - Several WLED controllers at once, with a segment editor
 - OpenRGB support for PC components and peripherals
 - Profiles, effect groups and per-song favorites
+- Optional Spotify API support
 - English and Spanish interface
 
 ## Download
@@ -70,7 +74,7 @@ The following table shows expected resource utilization while the application ru
 
 ## Warning
 
-Some effects flash rapidly (the *Flashes* group, excluded from automatic selection). Use them with care around people who are sensitive to flashing lights.
+Some effects flash rapidly (the *Flashes* group, excluded from automatic selection). The optional drop effects may also flash. Use them with care around people who are sensitive to flashing lights.
 
 ## License
 

@@ -11,10 +11,14 @@ SleeveSync escucha lo que suena en tu computadora, toma los colores de la portad
 ## Funciones
 
 - Efectos que reaccionan al ritmo en tiempo real
-- Colores sacados de la portada
+- Colores de la portada, detectados al instante
+- Efectos según el género, que cambian con cada canción
+- Velocidad de los efectos que puede seguir el ritmo de la canción
+- Efectos de drop opcionales: efectos especiales que se suman cuando suben el ritmo y el volumen, distintos en cada canción (pueden destellar)
 - Varios controladores WLED a la vez, con editor de segmentos
 - Compatible con OpenRGB para componentes y periféricos de PC
 - Perfiles, grupos de efectos y favoritos por canción
+- Soporte opcional de la API de Spotify
 - Interfaz en inglés y español (se cambia en *Ajustes*)
 
 ## Descarga
@@ -70,7 +74,7 @@ A continuación se muestra el uso de recursos esperado con el programa ejecután
 
 ## Aviso
 
-Algunos efectos tienen destellos rápidos (grupo *Destellos*, excluido de la selección automática). Usalos con cuidado si hay personas sensibles a las luces intermitentes.
+Algunos efectos tienen destellos rápidos (grupo *Destellos*, excluido de la selección automática). Los efectos de drop opcionales también pueden destellar. Usalos con cuidado si hay personas sensibles a las luces intermitentes.
 
 ## Licencia
 
