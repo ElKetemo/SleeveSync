@@ -14,7 +14,10 @@ SleeveSync listens to what your computer is playing, takes the colors from the s
 - Colors picked up instantly from the album art
 - Effects chosen by genre, changing with every song
 - Effect speed that can follow the rhythm of the song
-- Optional drop effects: special effects layered on top when the rhythm and volume rise, different for each song (may flash)
+- Optional rhythm variations: effects layered on top when the rhythm and volume rise, different for each song and chosen by you (may flash)
+- Genre correction per song, and editable effects for each genre
+- Built-in player controls with progress bar and volume
+- Global keyboard shortcuts
 - Several WLED controllers at once, with a segment editor
 - OpenRGB support for PC components and peripherals
 - Profiles, effect groups and per-song favorites
@@ -23,6 +26,8 @@ SleeveSync listens to what your computer is playing, takes the colors from the s
 
 ## How it works
 ![How SleeveSync works](docs/SleeveSync-demo.gif)
+
+Full guide in the [wiki](https://github.com/ElKetemo/SleeveSync/wiki).
 
 ## Download
 
@@ -77,7 +82,7 @@ The following table shows expected resource utilization while the application ru
 
 ## Warning
 
-Some effects flash rapidly (the *Flashes* group, excluded from automatic selection). The optional drop effects may also flash. Use them with care around people who are sensitive to flashing lights.
+Some effects flash rapidly (the *Flashes* group, excluded from automatic selection). The optional rhythm variations may also flash. Use them with care around people who are sensitive to flashing lights.
 
 ## License
 
