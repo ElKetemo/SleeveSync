@@ -14,7 +14,10 @@ SleeveSync escucha lo que suena en tu computadora, toma los colores de la portad
 - Colores de la portada, detectados al instante
 - Efectos según el género, que cambian con cada canción
 - Velocidad de los efectos que puede seguir el ritmo de la canción
-- Efectos de drop opcionales: efectos especiales que se suman cuando suben el ritmo y el volumen, distintos en cada canción (pueden destellar)
+- Variaciones según el ritmo opcionales: efectos que se superponen cuando suben el ritmo y el volumen, distintos en cada canción y elegidos por vos (pueden destellar)
+- Corrección del género de cada canción y efectos editables por género
+- Controles de música integrados, con barra de reproducción y volumen
+- Atajos de teclado globales
 - Varios controladores WLED a la vez, con editor de segmentos
 - Compatible con OpenRGB para componentes y periféricos de PC
 - Perfiles, grupos de efectos y favoritos por canción
@@ -22,7 +25,9 @@ SleeveSync escucha lo que suena en tu computadora, toma los colores de la portad
 - Interfaz en inglés y español (se cambia en *Ajustes*)
 
 ## Cómo funciona
-![How SleeveSync works](SleeveSync-demo.gif)
+![Cómo funciona SleeveSync](SleeveSync-demo.gif)
+
+Guía completa en la [wiki](https://github.com/ElKetemo/SleeveSync/wiki).
 
 ## Descarga
 
@@ -77,7 +82,7 @@ A continuación se muestra el uso de recursos esperado con el programa ejecután
 
 ## Aviso
 
-Algunos efectos tienen destellos rápidos (grupo *Destellos*, excluido de la selección automática). Los efectos de drop opcionales también pueden destellar. Usalos con cuidado si hay personas sensibles a las luces intermitentes.
+Algunos efectos tienen destellos rápidos (grupo *Destellos*, excluido de la selección automática). Las variaciones según el ritmo opcionales también pueden destellar. Usalos con cuidado si hay personas sensibles a las luces intermitentes.
 
 ## Licencia
 
